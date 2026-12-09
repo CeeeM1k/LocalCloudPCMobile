@@ -85,7 +85,7 @@ export function UploadSheet({
       className={`${contained ? 'absolute' : 'fixed'} inset-0 z-50 flex items-end ${contained ? '' : 'lg:items-center'} justify-center bg-slate-950/60 backdrop-blur-sm p-0 ${contained ? '' : 'lg:p-6'}`}
       role="dialog"
       aria-modal="true"
-      aria-label="Add to LocalCloudMobile"
+      aria-label="Добавить в LocalCloud"
       onClick={onClose}
     >
       <div
@@ -97,15 +97,15 @@ export function UploadSheet({
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
           <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
             {mode === 'actions'
-              ? 'Add to Vault'
+              ? 'Добавить в хранилище'
               : mode === 'note'
-                ? 'New Markdown Note'
-                : 'New Folder'}
+                ? 'Новая заметка Markdown'
+                : 'Новая папка'}
           </h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close"
+            aria-label="Закрыть"
             className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <X className="w-5 h-5" />
@@ -116,14 +116,14 @@ export function UploadSheet({
           {mode !== 'folder' && (
             <div>
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-                Destination Folder
+                Папка назначения
               </label>
               <select
                 value={targetFolderId}
                 onChange={(e) => setTargetFolderId(e.target.value)}
                 className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 min-h-[44px]"
               >
-                <option value="">Root Vault</option>
+                <option value="">Корневая папка</option>
                 {folders.map((folder) => (
                   <option key={folder.id} value={folder.id}>
                     {folder.name}
@@ -166,10 +166,10 @@ export function UploadSheet({
                   <Upload className="w-5 h-5 text-blue-600 dark:text-blue-400" />
                   <div>
                     <span className="block text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Upload Files
+                      Загрузить файлы
                     </span>
                     <span className="block text-xs text-slate-500 dark:text-slate-400">
-                      Photos, PDFs, docs
+                      Фото, PDF и документы
                     </span>
                   </div>
                 </button>
@@ -182,10 +182,10 @@ export function UploadSheet({
                   <Camera className="w-5 h-5 text-blue-600 dark:text-blue-400" />
                   <div>
                     <span className="block text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Camera Photo
+                      Снимок с камеры
                     </span>
                     <span className="block text-xs text-slate-500 dark:text-slate-400">
-                      Snap straight to vault
+                      Снять и сохранить в хранилище
                     </span>
                   </div>
                 </button>
@@ -198,10 +198,10 @@ export function UploadSheet({
                   <FilePlus2 className="w-5 h-5 text-slate-700 dark:text-slate-300" />
                   <div>
                     <span className="block text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Quick Note
+                      Быстрая заметка
                     </span>
                     <span className="block text-xs text-slate-500 dark:text-slate-400">
-                      Markdown or text
+                      Markdown или обычный текст
                     </span>
                   </div>
                 </button>
@@ -214,10 +214,10 @@ export function UploadSheet({
                   <FolderPlus className="w-5 h-5 text-slate-700 dark:text-slate-300" />
                   <div>
                     <span className="block text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      New Folder
+                      Новая папка
                     </span>
                     <span className="block text-xs text-slate-500 dark:text-slate-400">
-                      Organize collection
+                      Создать подборку
                     </span>
                   </div>
                 </button>
@@ -229,12 +229,12 @@ export function UploadSheet({
             <form onSubmit={handleNoteSubmit} className="space-y-4">
               <div>
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                  Note Title
+                  Название заметки
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="Meeting Summary.md"
+                  placeholder="Итоги встречи.md"
                   value={noteTitle}
                   onChange={(e) => setNoteTitle(e.target.value)}
                   className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 min-h-[44px]"
@@ -243,11 +243,11 @@ export function UploadSheet({
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                  Content
+                  Содержание
                 </label>
                 <textarea
                   rows={6}
-                  placeholder="# Heading&#10;&#10;Write notes or paste snippets..."
+                  placeholder="# Заголовок&#10;&#10;Введите текст заметки..."
                   value={noteBody}
                   onChange={(e) => setNoteBody(e.target.value)}
                   className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 p-3.5 font-mono text-sm text-slate-900 dark:text-slate-100"
@@ -259,14 +259,14 @@ export function UploadSheet({
                   onClick={() => setMode('actions')}
                   className="flex-1 py-2.5 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium min-h-[44px]"
                 >
-                  Back
+                  Назад
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
                   className="flex-1 py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium min-h-[44px]"
                 >
-                  {submitting ? 'Saving...' : 'Save Note'}
+                  {submitting ? 'Сохранение...' : 'Сохранить заметку'}
                 </button>
               </div>
             </form>
@@ -276,12 +276,12 @@ export function UploadSheet({
             <form onSubmit={handleFolderSubmit} className="space-y-4">
               <div>
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                  Folder Name
+                  Название папки
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="Travel Receipts"
+                  placeholder="Чеки за поездку"
                   value={folderName}
                   onChange={(e) => setFolderName(e.target.value)}
                   className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 min-h-[44px]"
@@ -294,14 +294,14 @@ export function UploadSheet({
                   onClick={() => setMode('actions')}
                   className="flex-1 py-2.5 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium min-h-[44px]"
                 >
-                  Back
+                  Назад
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
                   className="flex-1 py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium min-h-[44px]"
                 >
-                  {submitting ? 'Creating...' : 'Create Folder'}
+                  {submitting ? 'Создание...' : 'Создать папку'}
                 </button>
               </div>
             </form>
@@ -309,7 +309,7 @@ export function UploadSheet({
 
           {tasks.length > 0 && (
             <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Recent Transfers</p>
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Последние передачи</p>
               {tasks.map((task) => (
                 <div key={task.id} className="space-y-1">
                   <div className="flex items-center justify-between text-xs">
@@ -317,7 +317,7 @@ export function UploadSheet({
                       {task.name}
                     </span>
                     <span className="font-mono tabular-nums text-slate-500">
-                      {task.status === 'error' ? 'Failed' : `${task.progress}%`}
+                      {task.status === 'error' ? 'Ошибка' : `${task.progress}%`}
                     </span>
                   </div>
                   <div className="h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
