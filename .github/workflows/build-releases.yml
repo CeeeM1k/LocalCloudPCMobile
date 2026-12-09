@@ -1,0 +1,50 @@
+name: Build Android APK & Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+      - name: Build Debug APK
+        working-directory: LocalCloudMobile-Android
+        run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LocalCloudMobile-APK
+          path: LocalCloudMobile-Android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+  build-windows-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install and build web app
+        working-directory: LocalCloudDesktop-EXE
+        run: npm install; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; npm run build
+      - name: Build Windows EXE
+        working-directory: LocalCloudDesktop-EXE/desktop
+        run: npm install; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; npm run dist:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LocalCloudDesktop-EXE
+          path: LocalCloudDesktop-EXE/desktop/dist-exe/*.exe
+          if-no-files-found: error
+

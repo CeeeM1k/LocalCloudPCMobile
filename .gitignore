@@ -1,0 +1,13 @@
+**/node_modules/
+**/dist/
+**/dist-exe/
+**/build/
+**/.gradle/
+**/local.properties
+**/vault-data/
+**/*.jks
+**/*.keystore
+
+**/server.cjs
+
+
