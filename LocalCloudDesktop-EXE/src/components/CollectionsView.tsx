@@ -67,7 +67,7 @@ export function CollectionsView({
         >
           <Star className="w-5 h-5 text-amber-500 shrink-0" />
           <div className="min-w-0">
-            <span className="block text-sm font-semibold truncate">Favorites</span>
+            <span className="block text-sm font-semibold truncate">Избранное</span>
             <span className="block text-xs text-slate-500 tabular-nums">{favCount} items</span>
           </div>
         </button>
@@ -79,9 +79,9 @@ export function CollectionsView({
         >
           <Lock className="w-5 h-5 text-slate-700 dark:text-slate-300 shrink-0" />
           <div className="min-w-0">
-            <span className="block text-sm font-semibold truncate">Locked Folder</span>
+            <span className="block text-sm font-semibold truncate">Защищённая папка</span>
             <span className="block text-xs text-slate-500 tabular-nums">
-              {hasLockedPin ? `${lockedCount} protected` : 'Set PIN'}
+              {hasLockedPin ? `${lockedCount} защищено` : 'Задать PIN-код'}
             </span>
           </div>
         </button>
@@ -93,7 +93,7 @@ export function CollectionsView({
         >
           <Pin className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
           <div className="min-w-0">
-            <span className="block text-sm font-semibold truncate">Offline Cache</span>
+            <span className="block text-sm font-semibold truncate">Доступно офлайн</span>
             <span className="block text-xs text-slate-500 tabular-nums">{offlineIds.size} pinned</span>
           </div>
         </button>
@@ -105,7 +105,7 @@ export function CollectionsView({
         >
           <Trash2 className="w-5 h-5 text-rose-500 shrink-0" />
           <div className="min-w-0">
-            <span className="block text-sm font-semibold truncate">Trash</span>
+            <span className="block text-sm font-semibold truncate">Корзина</span>
             <span className="block text-xs text-slate-500 tabular-nums">{trashCount} items</span>
           </div>
         </button>
@@ -114,14 +114,14 @@ export function CollectionsView({
       {/* Albums */}
       <section className="space-y-4">
         <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold font-display">Albums</h2>
+          <h2 className="text-base font-semibold font-display">Альбомы</h2>
           <button
             type="button"
             onClick={() => setCreatingAlbum((v) => !v)}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 min-h-[40px]"
           >
             <Plus className="w-4 h-4" />
-            <span>New Album</span>
+            <span>Новый альбом</span>
           </button>
         </div>
 
@@ -129,7 +129,7 @@ export function CollectionsView({
           <form onSubmit={handleAlbumCreate} className="flex items-center gap-2 max-w-md">
             <input
               type="text"
-              placeholder="Album title..."
+              placeholder="Название альбома..."
               value={albumName}
               onChange={(e) => setAlbumName(e.target.value)}
               className="flex-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-sm min-h-[44px]"
@@ -139,7 +139,7 @@ export function CollectionsView({
               type="submit"
               className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-medium min-h-[44px]"
             >
-              Create
+              Создать
             </button>
           </form>
         )}
@@ -172,7 +172,7 @@ export function CollectionsView({
                 <div className="px-1">
                   <p className="text-sm font-medium truncate">{album.name}</p>
                   <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                    {items.length} {items.length === 1 ? 'item' : 'items'}
+                    {items.length} {items.length === 1 ? 'элемент' : 'элементов'}
                   </p>
                 </div>
               </button>
@@ -183,7 +183,7 @@ export function CollectionsView({
 
       {/* Photos on Device */}
       <section className="space-y-4">
-        <h2 className="text-base font-semibold font-display">Photos on Device</h2>
+        <h2 className="text-base font-semibold font-display">Фото с устройства</h2>
         <div className={`grid grid-cols-2 ${contained ? '' : 'sm:grid-cols-3 lg:grid-cols-4'} gap-4`}>
           {deviceFolders.map(([folderPath, folderFiles]) => {
             const cover = folderFiles.find((f) => f.mimeType.startsWith('image/'));
@@ -211,7 +211,7 @@ export function CollectionsView({
                 <div className="px-1">
                   <p className="text-sm font-medium truncate font-mono">{folderPath}</p>
                   <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                    {folderFiles.length} {folderFiles.length === 1 ? 'item' : 'items'}
+                    {folderFiles.length} {folderFiles.length === 1 ? 'элемент' : 'элементов'}
                   </p>
                 </div>
               </button>
