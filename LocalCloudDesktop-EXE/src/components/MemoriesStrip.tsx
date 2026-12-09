@@ -20,7 +20,7 @@ export function MemoriesStrip({ memories, onOpenMemory }: MemoriesStripProps) {
   if (memories.length === 0) return null;
 
   return (
-    <section aria-label="Memories" className="space-y-2.5">
+    <section aria-label="Воспоминания" className="space-y-2.5">
       <div className="flex items-center gap-3 overflow-x-auto pb-2 snap-x">
         {memories.map((mem) => {
           const cover = mem.files[0];
@@ -145,7 +145,7 @@ export function MemoryViewerModal({
                 <button
                   type="button"
                   onClick={() => setPaused((p) => !p)}
-                  aria-label={paused ? 'Resume' : 'Pause'}
+                  aria-label={paused ? 'Продолжить' : 'Пауза'}
                   className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-white hover:bg-white/15"
                 >
                   {paused ? <Play className="w-5 h-5" /> : <Pause className="w-5 h-5" />}
@@ -153,7 +153,7 @@ export function MemoryViewerModal({
                 <button
                   type="button"
                   onClick={onClose}
-                  aria-label="Close memory"
+                  aria-label="Закрыть воспоминание"
                   className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-white hover:bg-white/15"
                 >
                   <X className="w-5 h-5" />
@@ -177,7 +177,7 @@ export function MemoryViewerModal({
           {/* Tap Zones */}
           <button
             type="button"
-            aria-label="Previous slide"
+            aria-label="Предыдущий слайд"
             onClick={() => setIndex((i) => Math.max(0, i - 1))}
             className="absolute inset-y-20 left-0 w-1/3 z-10 flex items-center justify-start pl-2 opacity-0 hover:opacity-100 transition-opacity"
           >
@@ -187,7 +187,7 @@ export function MemoryViewerModal({
           </button>
           <button
             type="button"
-            aria-label="Next slide"
+            aria-label="Следующий слайд"
             onClick={() => {
               if (index < memory.files.length - 1) setIndex((i) => i + 1);
               else onClose();
@@ -210,7 +210,7 @@ export function MemoryViewerModal({
               }}
               className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-medium backdrop-blur-md min-h-[40px]"
             >
-              View Photo
+              Открыть фото
             </button>
           </div>
         </div>
