@@ -1,0 +1,6 @@
+{
+  "name": "LocalCloudMobile",
+  "description": "Private local-first mobile cloud drive for files, photos, offline pinning, and QR sharing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

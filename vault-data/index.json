@@ -1,0 +1,451 @@
+{
+  "schemaVersion": 3,
+  "users": [
+    {
+      "id": "usr-1",
+      "name": "Алексей",
+      "syncFolderPath": "/app/applet/vault-data/sync-folders/alexey",
+      "avatarColor": "#2563eb",
+      "createdAt": "2026-12-09T15:35:11.339Z"
+    },
+    {
+      "id": "usr-2",
+      "name": "Мария",
+      "syncFolderPath": "/app/applet/vault-data/sync-folders/maria",
+      "avatarColor": "#059669",
+      "createdAt": "2026-12-09T15:35:11.339Z"
+    }
+  ],
+  "activeUserId": "usr-1",
+  "folders": [
+    {
+      "id": "fld-camera",
+      "name": "Camera Roll",
+      "parentId": null,
+      "createdAt": "2026-11-25T03:57:54.531Z",
+      "ownerId": "usr-1"
+    },
+    {
+      "id": "fld-docs",
+      "name": "Documents",
+      "parentId": null,
+      "createdAt": "2026-11-29T03:57:54.531Z",
+      "ownerId": "usr-1"
+    },
+    {
+      "id": "fld-notes",
+      "name": "Notes",
+      "parentId": null,
+      "createdAt": "2026-12-02T03:57:54.531Z",
+      "ownerId": "usr-1"
+    },
+    {
+      "id": "fld-usr-2-cam",
+      "ownerId": "usr-2",
+      "name": "Камера телефона",
+      "parentId": null,
+      "createdAt": "2026-12-06T15:35:11.340Z"
+    }
+  ],
+  "albums": [
+    {
+      "id": "alb-travel",
+      "name": "Trips & Landscapes",
+      "coverFileId": "fil-2bc3a2e2",
+      "createdAt": "2026-12-03T03:57:54.531Z",
+      "ownerId": "usr-1"
+    },
+    {
+      "id": "alb-studio",
+      "name": "Architecture & Daily",
+      "coverFileId": "fil-b4587fde",
+      "createdAt": "2026-12-05T03:57:54.531Z",
+      "ownerId": "usr-1"
+    },
+    {
+      "id": "alb-usr-2-city",
+      "ownerId": "usr-2",
+      "name": "Город и кофе",
+      "coverFileId": "fil-b62aa010",
+      "createdAt": "2026-12-07T15:35:11.340Z"
+    }
+  ],
+  "files": [
+    {
+      "id": "fil-b4587fde",
+      "name": "IMG_20261208_084210.jpg",
+      "folderId": "fld-camera",
+      "albumIds": [
+        "alb-studio"
+      ],
+      "deviceFolder": "DCIM/Camera",
+      "mimeType": "image/jpeg",
+      "size": 906128,
+      "sha256": "99eaaa448d5ddd9d449d6fa341e8e825ea644686d490433879397f42d3407077",
+      "diskName": "fil-b4587fde.jpg",
+      "takenAt": "2026-12-09T01:57:54.531Z",
+      "createdAt": "2026-12-09T01:57:54.531Z",
+      "updatedAt": "2026-12-09T04:02:25.206Z",
+      "starred": true,
+      "trashed": false,
+      "locked": false,
+      "syncState": "synced",
+      "cameraMeta": "Pixel 8 Pro · f/1.7 · 1/240s · ISO 64",
+      "shareToken": null,
+      "sharePinHash": null,
+      "ownerId": "usr-1"
+    },
+    {
+      "id": "fil-2bc3a2e2",
+      "name": "IMG_20261208_061500.jpg",
+      "folderId": "fld-camera",
+      "albumIds": [
+        "alb-travel"
+      ],
+      "deviceFolder": "DCIM/Camera",
+      "mimeType": "image/jpeg",
+      "size": 859647,
+      "sha256": "06efc763159155f8098d6fa5892144b435b488d62bfb0f177a76eeb84ffc4734",
+      "diskName": "fil-2bc3a2e2.jpg",
+      "takenAt": "2026-12-08T22:57:54.531Z",
+      "createdAt": "2026-12-08T22:57:54.531Z",
+      "updatedAt": "2026-12-08T22:57:54.531Z",
+      "starred": true,
+      "trashed": false,
+      "locked": false,
+      "syncState": "synced",
+      "cameraMeta": "Pixel 8 Pro · f/1.7 · 1/1200s · ISO 50",
+      "shareToken": null,
+      "sharePinHash": null,
+      "ownerId": "usr-1"
+    },
+    {
+      "id": "fil-7810d691",
+      "name": "IMG_20261207_214819.jpg",
+      "folderId": "fld-camera",
+      "albumIds": [
+        "alb-travel"
+      ],
+      "deviceFolder": "DCIM/Camera",
+      "mimeType": "image/jpeg",
+      "size": 1013642,
+      "sha256": "a6a91f9d510e76ad4c280dedbf05ac5a7fd3bd9d46547a56f21749578648f97f",
+      "diskName": "fil-7810d691.jpg",
+      "takenAt": "2026-12-07T23:57:54.531Z",
+      "createdAt": "2026-12-07T23:57:54.531Z",
+      "updatedAt": "2026-12-07T23:57:54.531Z",
+      "starred": true,
+      "trashed": false,
+      "locked": false,
+      "syncState": "synced",
+      "cameraMeta": "Pixel 8 Pro · Night Sight · f/1.7 · 1/15s",
+      "shareToken": null,
+      "sharePinHash": null,
+      "ownerId": "usr-1"
+    },
+    {
+      "id": "fil-d69fc58b",
+      "name": "IMG_20261207_141205.jpg",
+      "folderId": "fld-camera",
+      "albumIds": [
+        "alb-studio"
+      ],
+      "deviceFolder": "DCIM/Camera",
+      "mimeType": "image/jpeg",
+      "size": 928289,
+      "sha256": "2ba8b23389ad527e0ceaef16771cb6120b7781c3bb8bbd64c92248664b862e8c",
+      "diskName": "fil-d69fc58b.jpg",
+      "takenAt": "2026-12-07T17:57:54.531Z",
+      "createdAt": "2026-12-07T17:57:54.531Z",
+      "updatedAt": "2026-12-07T17:57:54.531Z",
+      "starred": false,
+      "trashed": false,
+      "locked": false,
+      "syncState": "synced",
+      "cameraMeta": "Pixel 8 Pro · 24mm · f/1.7 · ISO 100",
+      "shareToken": null,
+      "sharePinHash": null,
+      "ownerId": "usr-1"
+    },
+    {
+      "id": "fil-daf665af",
+      "name": "IMG_20261204_173922.jpg",
+      "folderId": "fld-camera",
+      "albumIds": [
+        "alb-travel"
+      ],
+      "deviceFolder": "DCIM/Camera",
+      "mimeType": "image/jpeg",
+      "size": 790481,
+      "sha256": "53be0674700bc95692b5c14919989f7a622858f7c43559ed13adabaaeccee656",
+      "diskName": "fil-daf665af.jpg",
+      "takenAt": "2026-12-05T03:57:54.531Z",
+      "createdAt": "2026-12-05T03:57:54.531Z",
+      "updatedAt": "2026-12-05T03:57:54.531Z",
+      "starred": true,
+      "trashed": false,
+      "locked": false,
+      "syncState": "synced",
+      "cameraMeta": "Pixel 8 Pro · 50mm · f/2.8 · ISO 200",
+      "shareToken": null,
+      "sharePinHash": null,
+      "ownerId": "usr-1"
+    },
+    {
+      "id": "fil-8a3d6141",
+      "name": "IMG_20261204_092014.jpg",
+      "folderId": "fld-camera",
+      "albumIds": [
+        "alb-studio"
+      ],
+      "deviceFolder": "Pictures/Screenshots",
+      "mimeType": "image/jpeg",
+      "size": 636711,
+      "sha256": "c0a57ff8a3b5356e20b468e313cf6db5f946b74d897050dff7d6c84ce5b8042a",
+      "diskName": "fil-8a3d6141.jpg",
+      "takenAt": "2026-12-04T21:57:54.531Z",
+      "createdAt": "2026-12-04T21:57:54.531Z",
+      "updatedAt": "2026-12-04T21:57:54.531Z",
+      "starred": false,
+      "trashed": false,
+      "locked": false,
+      "syncState": "synced",
+      "cameraMeta": "Pixel 8 Pro · Macro · f/2.2 · ISO 125",
+      "shareToken": null,
+      "sharePinHash": null,
+      "ownerId": "usr-1"
+    },
+    {
+      "id": "fil-9d29465d",
+      "name": "LocalCloud Wi-Fi Sync Spec.md",
+      "folderId": "fld-docs",
+      "albumIds": [],
+      "deviceFolder": "Download",
+      "mimeType": "text/markdown",
+      "size": 470,
+      "sha256": "d6ebf38438708bf5ef661112875858f80dcabd83f3bc1708fbaa27f2c10dcf7e",
+      "diskName": "fil-9d29465d.md",
+      "takenAt": "2026-12-07T03:57:54.531Z",
+      "createdAt": "2026-12-07T03:57:54.531Z",
+      "updatedAt": "2026-12-07T03:57:54.531Z",
+      "starred": false,
+      "trashed": false,
+      "locked": false,
+      "syncState": "synced",
+      "cameraMeta": null,
+      "shareToken": null,
+      "sharePinHash": null,
+      "ownerId": "usr-1"
+    },
+    {
+      "id": "fil-b62aa010",
+      "ownerId": "usr-2",
+      "name": "Мария_кофе_утром.jpg",
+      "folderId": "fld-usr-2-cam",
+      "albumIds": [
+        "alb-usr-2-city"
+      ],
+      "deviceFolder": "DCIM/Camera",
+      "mimeType": "image/jpeg",
+      "size": 906128,
+      "sha256": "99eaaa448d5ddd9d449d6fa341e8e825ea644686d490433879397f42d3407077",
+      "diskName": "fil-b62aa010.jpg",
+      "takenAt": "2026-12-09T12:35:11.340Z",
+      "createdAt": "2026-12-09T12:35:11.340Z",
+      "updatedAt": "2026-12-09T12:35:11.340Z",
+      "starred": true,
+      "trashed": false,
+      "locked": false,
+      "syncState": "synced",
+      "cameraMeta": "Samsung S24 · f/1.8 · 1/120s",
+      "shareToken": null,
+      "sharePinHash": null
+    },
+    {
+      "id": "fil-9fd86379",
+      "ownerId": "usr-2",
+      "name": "Мария_вечерний_город.jpg",
+      "folderId": "fld-usr-2-cam",
+      "albumIds": [
+        "alb-usr-2-city"
+      ],
+      "deviceFolder": "DCIM/Camera",
+      "mimeType": "image/jpeg",
+      "size": 1013642,
+      "sha256": "a6a91f9d510e76ad4c280dedbf05ac5a7fd3bd9d46547a56f21749578648f97f",
+      "diskName": "fil-9fd86379.jpg",
+      "takenAt": "2026-12-08T13:35:11.340Z",
+      "createdAt": "2026-12-08T13:35:11.340Z",
+      "updatedAt": "2026-12-08T13:35:11.340Z",
+      "starred": false,
+      "trashed": false,
+      "locked": false,
+      "syncState": "synced",
+      "cameraMeta": "Samsung S24 · Ночной режим",
+      "shareToken": null,
+      "sharePinHash": null
+    }
+  ],
+  "syncSettings": {
+    "enabled": true,
+    "pcHostUrl": "http://169.254.8.1:3000",
+    "pcDeviceName": "localhost (localcloud)",
+    "pairingCode": "482910",
+    "discoveryMdns": true,
+    "wifiOnly": true,
+    "allowedSsids": [
+      "Home-WiFi-5G"
+    ],
+    "chargingOnly": false,
+    "minBatteryPercent": 20,
+    "uploadQuality": "original",
+    "conflictPolicy": "skip_hash",
+    "twoWayDelete": false,
+    "syncFolders": [
+      {
+        "path": "DCIM/Camera",
+        "label": "Camera",
+        "enabled": true
+      },
+      {
+        "path": "Pictures/Screenshots",
+        "label": "Screenshots",
+        "enabled": true
+      },
+      {
+        "path": "Movies/ScreenRecordings",
+        "label": "Screen Recordings",
+        "enabled": false
+      },
+      {
+        "path": "Download",
+        "label": "Downloads",
+        "enabled": false
+      }
+    ],
+    "lastSyncAt": "2026-12-09T15:35:17.040Z"
+  },
+  "syncLogs": [
+    {
+      "id": "log-52067817",
+      "ownerId": "usr-2",
+      "fileId": "fil-6177725e",
+      "fileName": "sync-e2e-probe.jpg",
+      "direction": "mobile_to_pc",
+      "status": "synced",
+      "bytes": 53,
+      "timestamp": "2026-12-09T15:35:17.040Z"
+    },
+    {
+      "id": "log-46de622f",
+      "ownerId": "usr-2",
+      "fileId": "fil-9fd86379",
+      "fileName": "Мария_вечерний_город.jpg",
+      "direction": "mobile_to_pc",
+      "status": "synced",
+      "bytes": 1013642,
+      "timestamp": "2026-12-08T13:35:11.340Z"
+    },
+    {
+      "id": "log-b1f73113",
+      "ownerId": "usr-2",
+      "fileId": "fil-b62aa010",
+      "fileName": "Мария_кофе_утром.jpg",
+      "direction": "mobile_to_pc",
+      "status": "synced",
+      "bytes": 906128,
+      "timestamp": "2026-12-09T12:35:11.340Z"
+    },
+    {
+      "id": "log-65aacf6e",
+      "fileId": "fil-a9c85298",
+      "fileName": "sync-e2e-probe.jpg",
+      "direction": "mobile_to_pc",
+      "status": "synced",
+      "bytes": 54,
+      "timestamp": "2026-12-09T04:23:38.154Z",
+      "ownerId": "usr-1"
+    },
+    {
+      "id": "log-434fa9db",
+      "fileId": "fil-d9ce2014",
+      "fileName": "sync-e2e-probe.jpg",
+      "direction": "mobile_to_pc",
+      "status": "synced",
+      "bytes": 53,
+      "timestamp": "2026-12-09T04:11:33.548Z",
+      "ownerId": "usr-1"
+    },
+    {
+      "id": "log-1317a7de",
+      "fileId": "fil-03c23adb",
+      "fileName": "sync-e2e-probe.jpg",
+      "direction": "mobile_to_pc",
+      "status": "synced",
+      "bytes": 53,
+      "timestamp": "2026-12-09T04:10:39.943Z",
+      "ownerId": "usr-1"
+    },
+    {
+      "id": "log-88cc5988",
+      "fileId": "fil-b4587fde",
+      "fileName": "IMG_20261208_084210.jpg",
+      "direction": "mobile_to_pc",
+      "status": "synced",
+      "bytes": 906128,
+      "timestamp": "2026-12-09T04:02:25.206Z",
+      "ownerId": "usr-1"
+    },
+    {
+      "id": "log-10c4a3e7",
+      "fileId": "fil-2bc3a2e2",
+      "fileName": "IMG_20261208_061500.jpg",
+      "direction": "mobile_to_pc",
+      "status": "synced",
+      "bytes": 859647,
+      "timestamp": "2026-12-08T22:57:54.531Z",
+      "ownerId": "usr-1"
+    },
+    {
+      "id": "log-f43cc597",
+      "fileId": "fil-7810d691",
+      "fileName": "IMG_20261207_214819.jpg",
+      "direction": "mobile_to_pc",
+      "status": "synced",
+      "bytes": 1013642,
+      "timestamp": "2026-12-07T23:57:54.531Z",
+      "ownerId": "usr-1"
+    },
+    {
+      "id": "log-b86a2009",
+      "fileId": "fil-d69fc58b",
+      "fileName": "IMG_20261207_141205.jpg",
+      "direction": "mobile_to_pc",
+      "status": "synced",
+      "bytes": 928289,
+      "timestamp": "2026-12-07T17:57:54.531Z",
+      "ownerId": "usr-1"
+    },
+    {
+      "id": "log-74a44644",
+      "fileId": "fil-daf665af",
+      "fileName": "IMG_20261204_173922.jpg",
+      "direction": "mobile_to_pc",
+      "status": "synced",
+      "bytes": 790481,
+      "timestamp": "2026-12-05T03:57:54.531Z",
+      "ownerId": "usr-1"
+    },
+    {
+      "id": "log-4485d987",
+      "fileId": "fil-8a3d6141",
+      "fileName": "IMG_20261204_092014.jpg",
+      "direction": "mobile_to_pc",
+      "status": "synced",
+      "bytes": 636711,
+      "timestamp": "2026-12-04T21:57:54.531Z",
+      "ownerId": "usr-1"
+    }
+  ],
+  "lockedPinHash": null
+}
