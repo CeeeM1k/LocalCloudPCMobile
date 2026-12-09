@@ -95,7 +95,6 @@ export default function App() {
   const [loading, setLoading] = useState(!snapshot);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
-  const isDesktopViewport = true;
 
   const [darkMode, setDarkMode] = useState(() =>
     document.documentElement.classList.contains('dark'),
@@ -129,7 +128,6 @@ export default function App() {
   const [syncTestResults, setSyncTestResults] = useState<Array<{ step: string; ok: boolean; detail: string }>>([]);
   const [runningSyncTest, setRunningSyncTest] = useState(false);
 
-  const isPhoneStage = false;
 
 
 
@@ -158,7 +156,7 @@ export default function App() {
       }
     } catch (err) {
       if (!snapshot) {
-        setLoadError(err instanceof Error ? err.message : 'Unable to connect to localcloud PC host.');
+        setLoadError(err instanceof Error ? err.message : 'Не удалось подключиться к компьютеру LocalCloud.');
       }
     } finally {
       setLoading(false);
@@ -196,7 +194,7 @@ export default function App() {
     const files = Array.from(fileList);
     for (const file of files) {
       await uploadFileWithProgress(file, null, () => {}, {
-        deviceFolder: 'PC Host Import',
+        deviceFolder: 'Импорт с компьютера',
         syncOrigin: 'pc',
       });
     }
@@ -254,7 +252,7 @@ export default function App() {
       results.push({
         step: '3. SHA-256 Deduplication',
         ok: Boolean(dupJson.deduplicated),
-        detail: dupJson.deduplicated ? 'Duplicate skipped cleanly' : 'Not deduplicated',
+        detail: dupJson.deduplicated ? 'Повторный файл пропущен' : 'Повторный файл не обнаружен',
       });
 
       const manRes = await fetch('/api/sync/manifest');
@@ -263,7 +261,7 @@ export default function App() {
       results.push({
         step: '4. Manifest & Download Check',
         ok: inManifest,
-        detail: inManifest ? 'Verified in PC manifest' : 'Missing from manifest',
+        detail: inManifest ? 'Проверено в библиотеке компьютера' : 'Не найдено в библиотеке',
       });
 
       if (testId) {
@@ -272,13 +270,13 @@ export default function App() {
       results.push({
         step: '5. Cleanup Probe',
         ok: true,
-        detail: 'Test artifact removed',
+        detail: 'Тестовый файл удалён',
       });
     } catch (err) {
       results.push({
-        step: 'Sync Test Error',
+        step: 'Ошибка проверки синхронизации',
         ok: false,
-        detail: err instanceof Error ? err.message : 'Request failed',
+        detail: err instanceof Error ? err.message : 'Ошибка запроса',
       });
     } finally {
       setSyncTestResults(results);
@@ -352,13 +350,13 @@ export default function App() {
     }
     try {
       const res = await fetch(`/api/files/${file.id}/content`);
-      if (!res.ok) throw new Error('Download failed');
+      if (!res.ok) throw new Error('Не удалось скачать файл');
       const blob = await res.blob();
       await pinFileOffline(file.id, file.name, file.mimeType, blob);
       await refreshOfflineIndex();
       showToast(`Pinned ${file.name} offline`);
     } catch {
-      showToast('Could not save offline');
+      showToast('Не удалось сохранить офлайн');
     }
   };
 
@@ -370,7 +368,7 @@ export default function App() {
   const handleToggleLock = async (file: VaultFile) => {
     await updateFile(file.id, { locked: !file.locked });
     await refreshVault();
-    showToast(file.locked ? 'Moved out of Locked Folder' : 'Moved to Locked Folder');
+    showToast(file.locked ? 'Перемещено из защищённой папки' : 'Перемещено в защищённую папку');
   };
 
   const handleAddToAlbum = async (file: VaultFile, albumId: string) => {
@@ -382,19 +380,19 @@ export default function App() {
   const handleSaveText = async (file: VaultFile, content: string) => {
     await updateFile(file.id, { content });
     await refreshVault();
-    showToast('Saved changes');
+    showToast('Изменения сохранены');
   };
 
   const handleSaveImageEdit = async (file: VaultFile, dataUrl: string) => {
     await updateFile(file.id, { imageDataUrl: dataUrl });
     await refreshVault();
-    showToast('Photo edit saved to PC vault');
+    showToast('Изменённое фото сохранено на компьютере');
   };
 
   const handleUpdateShare = async (file: VaultFile, createShare: boolean, pin?: string | null) => {
     await updateFile(file.id, { createShare, sharePin: pin });
     await refreshVault();
-    showToast(createShare ? 'QR share link active' : 'Share link revoked');
+    showToast(createShare ? 'Ссылка для общего доступа создана' : 'Ссылка для общего доступа отключена');
   };
 
   const handleDeleteFile = async (file: VaultFile, permanent = false) => {
@@ -404,7 +402,7 @@ export default function App() {
       await refreshOfflineIndex();
     }
     await refreshVault();
-    showToast(permanent ? 'Deleted permanently' : 'Moved to Trash');
+    showToast(permanent ? 'Удалено безвозвратно' : 'Перемещено в корзину');
   };
 
   const handleQuickSync = async () => {
@@ -415,7 +413,7 @@ export default function App() {
       showToast(
         res.syncedFiles > 0
           ? `Synced ${res.syncedFiles} files over Wi-Fi`
-          : 'All photos up to date with PC',
+          : 'Все фото синхронизированы с компьютером',
       );
     } finally {
       setSyncingQuick(false);
@@ -450,7 +448,7 @@ export default function App() {
   const handleUpdateSync = async (patch: Partial<WifiSyncSettings>) => {
     await updateSyncSettings(patch);
     await refreshVault();
-    showToast('Sync settings saved');
+    showToast('Настройки синхронизации сохранены');
   };
   const handleUpdatePairedDevice = async (id: string, patch: { name?: string; folderPath?: string }) => {
     await updatePairedDevice(id, patch);
@@ -481,7 +479,7 @@ export default function App() {
     if (starred.length > 0) {
       list.push({
         id: 'mem-highlights',
-        title: 'Best Highlights',
+        title: 'Лучшие моменты',
         subtitle: `${starred.length} favorites`,
         files: starred,
       });
@@ -500,8 +498,8 @@ export default function App() {
     if (images.length >= 2) {
       list.push({
         id: 'mem-recent',
-        title: 'Recent Captures',
-        subtitle: 'This week',
+        title: 'Недавние снимки',
+        subtitle: 'На этой неделе',
         files: images.slice(0, 4),
       });
     }
@@ -572,17 +570,11 @@ export default function App() {
     );
   }
 
-  const gridColsClass = isPhoneStage
-    ? density === 'compact'
-      ? 'grid-cols-4 gap-0.5'
-      : density === 'cozy'
-        ? 'grid-cols-3 gap-1'
-        : 'grid-cols-2 gap-2'
-    : density === 'compact'
-      ? 'grid-cols-4 sm:grid-cols-5 lg:grid-cols-6 gap-1'
-      : density === 'cozy'
-        ? 'grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 gap-1.5 sm:gap-2'
-        : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3';
+  const gridColsClass = density === 'compact'
+    ? 'grid-cols-4 sm:grid-cols-5 lg:grid-cols-6 gap-1'
+    : density === 'cozy'
+      ? 'grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 gap-1.5 sm:gap-2'
+      : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3';
 
   const stats = snapshot?.stats;
   const syncSettings = snapshot?.syncSettings;
@@ -635,9 +627,9 @@ export default function App() {
           <div className="w-full h-full flex flex-col items-center justify-center p-2 bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300">
             <span className="font-mono text-xs font-semibold">
               {isVideoMime(file.mimeType)
-                ? 'VIDEO'
+                ? 'ВИДЕО'
                 : isAudioMime(file.mimeType)
-                  ? 'AUDIO'
+                  ? 'АУДИО'
                   : 'DOC'}
             </span>
             <span className="text-[11px] truncate max-w-full mt-1 px-1">{file.name}</span>
@@ -672,496 +664,6 @@ export default function App() {
     );
   };
 
-  const renderMobileAppBody = (contained: boolean) => (
-    <div className="flex flex-col h-full w-full bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 relative overflow-hidden">
-      {/* Android Top App Bar */}
-      <header
-        className={`${
-          contained ? 'shrink-0' : 'sticky top-0 z-30'
-        } h-12 px-3 flex items-center justify-between gap-2 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800`}
-      >
-        {selectMode ? (
-          <>
-            <button
-              type="button"
-              onClick={() => {
-                setSelectMode(false);
-                setSelectedIds(new Set());
-              }}
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center"
-            >
-              <X className="w-5 h-5" />
-            </button>
-            <span className="text-sm font-semibold tabular-nums flex-1">
-              {selectedIds.size} selected
-            </span>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => handleBatchAction('star')}
-                className="min-h-[44px] min-w-[40px] flex items-center justify-center"
-              >
-                <Star className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => handleBatchAction('sync')}
-                className="min-h-[44px] min-w-[40px] flex items-center justify-center"
-              >
-                <CloudUpload className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => handleBatchAction('trash')}
-                className="min-h-[44px] min-w-[40px] flex items-center justify-center text-rose-500"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="flex items-center gap-2 min-w-0">
-              {subView ? (
-                <button
-                  type="button"
-                  onClick={() => setSubView(null)}
-                  className="min-h-[44px] min-w-[40px] flex items-center justify-center -ml-1"
-                >
-                  <ArrowLeft className="w-5 h-5" />
-                </button>
-              ) : (
-                <ImageIcon className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
-              )}
-              <span className="text-sm font-bold tracking-tight truncate font-display">
-                {subView
-                  ? subView.kind === 'album'
-                    ? subView.album.name
-                    : subView.kind === 'deviceFolder'
-                      ? subView.path
-                      : subView.kind.charAt(0).toUpperCase() + subView.kind.slice(1)
-                  : 'LocalCloud Photos'}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-0.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setUploadOpen(true)}
-                aria-label="Add photos"
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-700 dark:text-slate-200"
-              >
-                <Plus className="w-5 h-5" />
-              </button>
-              <button
-                type="button"
-                onClick={toggleTheme}
-                aria-label="Toggle theme"
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-700 dark:text-slate-200"
-              >
-                {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-              </button>
-              <button
-                type="button"
-                onClick={() => setPairOpen(true)}
-                aria-label="Pair PC via QR"
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-blue-600 dark:text-blue-400"
-              >
-                <QrCode className="w-5 h-5" />
-              </button>
-            </div>
-          </>
-        )}
-      </header>
-
-      {/* Scrollable Android Content */}
-      <div className={`flex-1 overflow-y-auto px-3 py-4 ${contained ? 'pb-4' : 'pb-20'} space-y-5`}>
-        {!isOnline && (
-          <div className="rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/30 px-3 py-2.5 flex items-center gap-2 text-amber-800 dark:text-amber-300 text-xs font-medium">
-            <WifiOff className="w-4 h-4 shrink-0" />
-            <span>Wi-Fi offline. Pinned photos available.</span>
-          </div>
-        )}
-
-        {loading ? (
-          <div className="grid grid-cols-3 gap-1">
-            {Array.from({ length: 9 }).map((_, idx) => (
-              <div
-                key={idx}
-                className="aspect-square rounded bg-slate-200 dark:bg-slate-800 animate-pulse"
-              />
-            ))}
-          </div>
-        ) : loadError ? (
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center">
-            <p className="text-sm font-medium">{loadError}</p>
-            <button
-              type="button"
-              onClick={refreshVault}
-              className="mt-4 px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-medium min-h-[44px]"
-            >
-              Retry
-            </button>
-          </div>
-        ) : (
-          <AnimatePresence mode="wait">
-            {activeTab === 'photos' && (
-              <motion.div
-                key="m-photos"
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.16 }}
-                className="space-y-5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={handleQuickSync}
-                    className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 min-h-[36px]"
-                  >
-                    {pendingCount === 0 ? (
-                      <CloudCheck className="w-4 h-4 text-emerald-600" />
-                    ) : (
-                      <CloudUpload className="w-4 h-4 text-amber-500" />
-                    )}
-                    <span>
-                      {pendingCount === 0 ? 'Backed up to PC' : `Sync ${pendingCount} pending`}
-                    </span>
-                  </button>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setSelectMode((v) => !v)}
-                      className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs font-medium min-h-[36px]"
-                    >
-                      {selectMode ? 'Done' : 'Select'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDensity((d) =>
-                          d === 'comfortable' ? 'cozy' : d === 'cozy' ? 'compact' : 'comfortable',
-                        )
-                      }
-                      aria-label="Grid zoom"
-                      className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 min-h-[36px] min-w-[36px] flex items-center justify-center"
-                    >
-                      {density === 'compact' ? (
-                        <Grid3x3 className="w-4 h-4" />
-                      ) : (
-                        <Grid2x2 className="w-4 h-4" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                <MemoriesStrip memories={memories} onOpenMemory={(mem) => setActiveMemory(mem)} />
-
-                <div className="space-y-5">
-                  {groupedTimeline.map(([dateLabel, dayFiles]) => (
-                    <section key={dateLabel} className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <h2 className="text-sm font-semibold font-display">{dateLabel}</h2>
-                        <span className="text-xs text-slate-400 tabular-nums">{dayFiles.length}</span>
-                      </div>
-                      <div className={`grid ${gridColsClass}`}>{dayFiles.map(renderPhotoTile)}</div>
-                    </section>
-                  ))}
-                </div>
-              </motion.div>
-            )}
-
-            {activeTab === 'collections' && (
-              <motion.div
-                key="m-collections"
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.16 }}
-              >
-                {!subView ? (
-                  <CollectionsView
-                    albums={albums}
-                    files={files}
-                    offlineIds={offlineIds}
-                    hasLockedPin={Boolean(snapshot?.hasLockedPin)}
-                    contained={contained}
-                    onOpenFavorites={() => setSubView({ kind: 'favorites' })}
-                    onOpenOffline={() => setSubView({ kind: 'offline' })}
-                    onOpenTrash={() => setSubView({ kind: 'trash' })}
-                    onOpenLockedFolder={() => {
-                      setSubView({ kind: 'locked' });
-                      setLockedUnlocked(false);
-                      setLockedPinInput('');
-                      setLockedPinError(null);
-                    }}
-                    onSelectAlbum={(album) => setSubView({ kind: 'album', album })}
-                    onSelectDeviceFolder={(path) => setSubView({ kind: 'deviceFolder', path })}
-                    onCreateAlbum={async (name) => {
-                      await createAlbum(name);
-                      await refreshVault();
-                      showToast(`Created album "${name}"`);
-                    }}
-                  />
-                ) : subView.kind === 'locked' && !lockedUnlocked ? (
-                  <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
-                    <Lock className="w-7 h-7 text-slate-700 dark:text-slate-300" />
-                    <div>
-                      <h2 className="text-base font-semibold">
-                        {snapshot?.hasLockedPin ? 'Unlock Locked Folder' : 'Set Locked Folder PIN'}
-                      </h2>
-                      <p className="text-xs text-slate-500 mt-1">
-                        {snapshot?.hasLockedPin
-                          ? 'Enter your PIN to reveal protected photos.'
-                          : 'Create a 4+ digit PIN to hide sensitive photos.'}
-                      </p>
-                    </div>
-                    <form
-                      onSubmit={async (e) => {
-                        e.preventDefault();
-                        setLockedPinError(null);
-                        if (!snapshot?.hasLockedPin) {
-                          if (lockedPinInput.trim().length < 4) {
-                            setLockedPinError('Enter at least 4 digits.');
-                            return;
-                          }
-                          await setLockedFolderPin(lockedPinInput.trim());
-                          await refreshVault();
-                          setLockedUnlocked(true);
-                        } else {
-                          const ok = await verifyLockedFolderPin(lockedPinInput.trim());
-                          if (ok) setLockedUnlocked(true);
-                          else setLockedPinError('Incorrect PIN.');
-                        }
-                      }}
-                      className="space-y-3"
-                    >
-                      <input
-                        type="password"
-                        inputMode="numeric"
-                        placeholder="PIN (min 4 digits)"
-                        value={lockedPinInput}
-                        onChange={(e) => setLockedPinInput(e.target.value)}
-                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm font-mono min-h-[44px]"
-                        autoFocus
-                      />
-                      {lockedPinError && <p className="text-xs text-rose-600">{lockedPinError}</p>}
-                      <button
-                        type="submit"
-                        className="w-full py-2.5 rounded-xl bg-blue-600 text-white text-sm font-medium min-h-[44px]"
-                      >
-                        {snapshot?.hasLockedPin ? 'Unlock' : 'Set PIN & Open'}
-                      </button>
-                    </form>
-                  </div>
-                ) : (
-                  <div className="space-y-4">
-                    {subView.kind === 'trash' && subViewFiles.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await emptyTrash();
-                          await refreshVault();
-                          showToast('Trash emptied');
-                        }}
-                        className="px-3.5 py-2 rounded-xl border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-400 text-xs font-medium min-h-[40px]"
-                      >
-                        Empty Trash
-                      </button>
-                    )}
-                    {subViewFiles.length === 0 ? (
-                      <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-800 py-14 text-center">
-                        <FolderOpen className="w-8 h-8 text-slate-400 mx-auto mb-2" />
-                        <p className="text-sm font-medium">Nothing here yet</p>
-                      </div>
-                    ) : (
-                      <div className={`grid ${gridColsClass}`}>
-                        {subViewFiles.map((file) => (
-                          <div key={file.id}>
-                            {renderPhotoTile(file)}
-                            {subView.kind === 'trash' && (
-                              <button
-                                type="button"
-                                onClick={async (e) => {
-                                  e.stopPropagation();
-                                  await restoreFile(file.id);
-                                  await refreshVault();
-                                  showToast('Restored');
-                                }}
-                                className="mt-1.5 w-full py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 text-xs font-medium"
-                              >
-                                Restore
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </motion.div>
-            )}
-
-            {activeTab === 'search' && (
-              <motion.div
-                key="m-search"
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.16 }}
-                className="space-y-4"
-              >
-                <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="search"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search photos, camera, folders..."
-                    className="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 pl-10 pr-4 py-2.5 text-sm min-h-[44px]"
-                  />
-                </div>
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                  {(
-                    [
-                      { id: 'all', label: 'All Media' },
-                      { id: 'favorites', label: 'Favorites' },
-                      { id: 'docs', label: 'Notes & Docs' },
-                      { id: 'synced', label: 'Backed up to PC' },
-                      { id: 'pending', label: 'Pending Wi-Fi' },
-                    ] as const
-                  ).map((chip) => (
-                    <button
-                      key={chip.id}
-                      type="button"
-                      onClick={() => setSearchChip(chip.id)}
-                      className={`px-3 py-2 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 min-h-[40px] transition-colors ${
-                        searchChip === chip.id
-                          ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
-                          : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-                      }`}
-                    >
-                      {chip.label}
-                    </button>
-                  ))}
-                </div>
-                <div className={`grid ${gridColsClass}`}>{searchResults.map(renderPhotoTile)}</div>
-              </motion.div>
-            )}
-
-            {activeTab === 'sync' && syncSettings && (
-              <motion.div
-                key="m-sync"
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.16 }}
-              >
-                <SyncSettingsPanel
-                  settings={syncSettings}
-                  stats={stats || null}
-                  network={snapshot?.network || null}
-                  syncLogs={snapshot?.syncLogs || []}
-                  pairedDevices={snapshot?.pairedDevices || []}
-                  onUpdatePairedDevice={handleUpdatePairedDevice}
-                  onRemovePairedDevice={handleRemovePairedDevice}
-                  contained={contained}
-                  onUpdateSettings={handleUpdateSync}
-                  onSyncNow={handleQuickSync}
-                />
-              </motion.div>
-            )}
-          </AnimatePresence>
-        )}
-      </div>
-
-      {/* Android Bottom Navigation Bar (56px) */}
-      <nav
-        aria-label="Android Navigation"
-        className={`${
-          contained ? 'shrink-0' : 'fixed bottom-0 left-0 right-0 z-40'
-        } h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-4 items-center pb-safe`}
-      >
-        {[
-          { id: 'photos' as MainTab, label: 'Photos', icon: ImageIcon },
-          { id: 'collections' as MainTab, label: 'Collections', icon: Layers },
-          { id: 'search' as MainTab, label: 'Search', icon: Search },
-          { id: 'sync' as MainTab, label: 'Wi-Fi Sync', icon: Wifi },
-        ].map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => {
-                setActiveTab(tab.id);
-                setSubView(null);
-              }}
-              className={`h-full flex flex-col items-center justify-center gap-0.5 transition-colors ${
-                active
-                  ? 'text-blue-600 dark:text-blue-400'
-                  : 'text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              <Icon className="w-5 h-5" />
-              <span className="text-[10px] font-medium tracking-tight">{tab.label}</span>
-            </button>
-          );
-        })}
-      </nav>
-
-      {/* Modals contained inside phone screen when in Android Preview */}
-      {contained && (
-        <>
-          <PhotoLightboxModal
-            file={lightboxFile}
-            playlist={activePlaylist}
-            albums={albums}
-            isOfflinePinned={lightboxFile ? offlineIds.has(lightboxFile.id) : false}
-            isOnline={isOnline}
-            contained
-            onClose={() => setLightboxFileId(null)}
-            onNavigate={(next) => setLightboxFileId(next.id)}
-            onToggleStar={handleToggleStar}
-            onToggleOffline={handleToggleOffline}
-            onToggleLock={handleToggleLock}
-            onAddToAlbum={handleAddToAlbum}
-            onSaveText={handleSaveText}
-            onSaveImageEdit={handleSaveImageEdit}
-            onUpdateShare={handleUpdateShare}
-            onDelete={handleDeleteFile}
-          />
-          <MemoryViewerModal
-            memory={activeMemory}
-            contained
-            onClose={() => setActiveMemory(null)}
-            onInspectPhoto={(file) => setLightboxFileId(file.id)}
-          />
-          <UploadSheet
-            open={uploadOpen}
-            folders={folders}
-            defaultFolderId={null}
-            tasks={uploadTasks}
-            contained
-            onClose={() => setUploadOpen(false)}
-            onUploadFiles={handleUploadFiles}
-            onCreateNote={handleCreateNote}
-            onCreateFolder={handleCreateFolder}
-          />
-          <PairDeviceModal
-            open={pairOpen}
-            network={snapshot?.network || null}
-            pairingCode={snapshot?.syncSettings.pairingCode || ''}
-            contained
-            onClose={() => setPairOpen(false)}
-          />
-        </>
-      )}
-    </div>
-  );
-
   return (
     <div
       className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col"
@@ -1178,7 +680,7 @@ export default function App() {
         <div className="fixed inset-0 z-50 bg-blue-600/15 backdrop-blur-xs border-4 border-dashed border-blue-600 flex items-center justify-center pointer-events-none">
           <div className="rounded-2xl bg-white dark:bg-slate-900 px-8 py-6 shadow-xl border border-slate-200 dark:border-slate-800 text-center">
             <Upload className="w-8 h-8 text-blue-600 mx-auto mb-2" />
-            <p className="text-base font-semibold">Drop photos to sync with PC</p>
+            <p className="text-base font-semibold">Перетащите фото сюда для загрузки</p>
           </div>
         </div>
       )}
@@ -1200,7 +702,7 @@ export default function App() {
           </div>
         </main>
       </div>
-      {!isPhoneStage && <><PhotoLightboxModal file={lightboxFile} playlist={activePlaylist} albums={albums} isOfflinePinned={lightboxFile ? offlineIds.has(lightboxFile.id) : false} isOnline={isOnline} onClose={() => setLightboxFileId(null)} onNavigate={next => setLightboxFileId(next.id)} onToggleStar={handleToggleStar} onToggleOffline={handleToggleOffline} onToggleLock={handleToggleLock} onAddToAlbum={handleAddToAlbum} onSaveText={handleSaveText} onSaveImageEdit={handleSaveImageEdit} onUpdateShare={handleUpdateShare} onDelete={handleDeleteFile}/><MemoryViewerModal memory={activeMemory} onClose={() => setActiveMemory(null)} onInspectPhoto={file => setLightboxFileId(file.id)}/><UploadSheet open={uploadOpen} folders={folders} defaultFolderId={null} tasks={uploadTasks} onClose={() => setUploadOpen(false)} onUploadFiles={handleUploadFiles} onCreateNote={handleCreateNote} onCreateFolder={handleCreateFolder}/></>}
+      <><PhotoLightboxModal file={lightboxFile} playlist={activePlaylist} albums={albums} isOfflinePinned={lightboxFile ? offlineIds.has(lightboxFile.id) : false} isOnline={isOnline} onClose={() => setLightboxFileId(null)} onNavigate={next => setLightboxFileId(next.id)} onToggleStar={handleToggleStar} onToggleOffline={handleToggleOffline} onToggleLock={handleToggleLock} onAddToAlbum={handleAddToAlbum} onSaveText={handleSaveText} onSaveImageEdit={handleSaveImageEdit} onUpdateShare={handleUpdateShare} onDelete={handleDeleteFile}/><MemoryViewerModal memory={activeMemory} onClose={() => setActiveMemory(null)} onInspectPhoto={file => setLightboxFileId(file.id)}/><UploadSheet open={uploadOpen} folders={folders} defaultFolderId={null} tasks={uploadTasks} onClose={() => setUploadOpen(false)} onUploadFiles={handleUploadFiles} onCreateNote={handleCreateNote} onCreateFolder={handleCreateFolder}/></>
       <PairDeviceModal open={pairOpen} network={snapshot?.network || null} pairingCode={snapshot?.syncSettings.pairingCode || ''} onClose={() => setPairOpen(false)}/>
       {/* Non-intrusive Toast */}
       <AnimatePresence>
@@ -1219,3 +721,4 @@ export default function App() {
     </div>
   );
 }
+
