@@ -38,7 +38,7 @@ export function QrCodeBlock({ value, size = 180, label }: QrCodeBlockProps) {
       {dataUrl ? (
         <img
           src={dataUrl}
-          alt={label || 'QR Code'}
+          alt={label || 'QR-код'}
           width={size}
           height={size}
           referrerPolicy="no-referrer"
@@ -48,7 +48,7 @@ export function QrCodeBlock({ value, size = 180, label }: QrCodeBlockProps) {
         <div
           style={{ width: size, height: size }}
           className="rounded-lg bg-slate-100 animate-pulse"
-          aria-label="Generating QR code"
+          aria-label="Создание QR-кода"
         />
       )}
       {label && (
