@@ -37,7 +37,7 @@ export function SharedView({ token, onExitShare }: SharedViewProps) {
       })
       .catch((err) => {
         if (!active) return;
-        setError(err instanceof Error ? err.message : 'Unable to load shared file.');
+        setError(err instanceof Error ? err.message : 'Не удалось загрузить общий файл.');
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -64,7 +64,7 @@ export function SharedView({ token, onExitShare }: SharedViewProps) {
     if (ok) {
       setUnlocked(true);
     } else {
-      setPinError('Incorrect PIN. Please check with the sender.');
+      setPinError('Неверный PIN-код. Проверьте его у отправителя.');
     }
   };
 
@@ -79,7 +79,7 @@ export function SharedView({ token, onExitShare }: SharedViewProps) {
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
       <header className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-6 py-4 flex items-center justify-between gap-8">
         <span className="text-lg font-bold tracking-tight whitespace-nowrap shrink-0 font-display">
-          LocalCloudMobile
+          LocalCloud Фото
         </span>
         <button
           type="button"
@@ -87,7 +87,7 @@ export function SharedView({ token, onExitShare }: SharedViewProps) {
           className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white min-h-[44px] whitespace-nowrap shrink-0"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Open Vault</span>
+          <span>Открыть хранилище</span>
         </button>
       </header>
 
@@ -97,16 +97,16 @@ export function SharedView({ token, onExitShare }: SharedViewProps) {
         ) : error || !info ? (
           <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-8 text-center">
             <FileText className="w-10 h-10 text-slate-400 mx-auto mb-3" />
-            <h1 className="text-lg font-semibold">Link Unavailable</h1>
+            <h1 className="text-lg font-semibold">Ссылка недоступна</h1>
             <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 mb-5">
-              {error || 'This share link does not exist or was revoked.'}
+              {error || 'Эта ссылка не существует или доступ по ней отозван.'}
             </p>
             <button
               type="button"
               onClick={onExitShare}
               className="px-5 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-medium min-h-[44px]"
             >
-              Go to Vault
+              Вернуться в хранилище
             </button>
           </div>
         ) : !unlocked ? (
@@ -127,7 +127,7 @@ export function SharedView({ token, onExitShare }: SharedViewProps) {
               <input
                 type="password"
                 inputMode="numeric"
-                placeholder="Enter PIN"
+                placeholder="Введите PIN-код"
                 value={pin}
                 onChange={(e) => setPin(e.target.value)}
                 className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm font-mono min-h-[44px]"
@@ -139,7 +139,7 @@ export function SharedView({ token, onExitShare }: SharedViewProps) {
               type="submit"
               className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium min-h-[44px]"
             >
-              Unlock File
+              Открыть файл
             </button>
           </form>
         ) : (
@@ -158,7 +158,7 @@ export function SharedView({ token, onExitShare }: SharedViewProps) {
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium min-h-[44px] whitespace-nowrap"
               >
                 <Download className="w-4 h-4" />
-                <span>Download</span>
+                <span>Скачать</span>
               </a>
             </div>
 
