@@ -203,10 +203,10 @@ function defaultSyncSettings(): WifiSyncSettings {
     conflictPolicy: 'skip_hash',
     twoWayDelete: false,
     syncFolders: [
-      { path: 'DCIM/Camera', label: 'Camera', enabled: true },
-      { path: 'Pictures/Screenshots', label: 'Screenshots', enabled: true },
-      { path: 'Movies/ScreenRecordings', label: 'Screen Recordings', enabled: false },
-      { path: 'Download', label: 'Downloads', enabled: false },
+      { path: 'DCIM/Camera', label: 'Камера', enabled: true },
+      { path: 'Pictures/Screenshots', label: 'Скриншоты', enabled: true },
+      { path: 'Movies/ScreenRecordings', label: 'Записи экрана', enabled: false },
+      { path: 'Download', label: 'Загрузки', enabled: false },
     ],
     syncRootPath: path.join(VAULT_ROOT, 'Synced'),
     lastSyncAt: new Date().toISOString(),
@@ -230,6 +230,33 @@ function readDb(): VaultDatabase {
     const db = parsed as VaultDatabase;
     db.pairedDevices ??= [];
     db.syncSettings = { ...defaultSyncSettings(), ...db.syncSettings };
+    const legacyFolderNames = new Map([
+      ['Camera Roll', 'Фото'],
+      ['Documents', 'Документы'],
+      ['Notes', 'Заметки'],
+    ]);
+    const legacyAlbumNames = new Map([
+      ['Trips & Landscapes', 'Путешествия и пейзажи'],
+      ['Architecture & Daily', 'Город и будни'],
+    ]);
+    for (const folder of db.folders) {
+      const translated = legacyFolderNames.get(folder.name);
+      if (translated) folder.name = translated;
+    }
+    for (const album of db.albums) {
+      const translated = legacyAlbumNames.get(album.name);
+      if (translated) album.name = translated;
+    }
+    const legacySyncLabels = new Map([
+      ['Camera', 'Камера'],
+      ['Screenshots', 'Скриншоты'],
+      ['Screen Recordings', 'Записи экрана'],
+      ['Downloads', 'Загрузки'],
+    ]);
+    for (const rule of db.syncSettings.syncFolders) {
+      const translated = legacySyncLabels.get(rule.label);
+      if (translated) rule.label = translated;
+    }
     if (!parsed.syncSettings?.pairingCode || parsed.syncSettings.pairingCode === '482910') {
       db.syncSettings.pairingCode = String(crypto.randomInt(100000, 1000000));
     }
@@ -258,32 +285,32 @@ function seedInitialVault(): VaultDatabase {
   const now = Date.now();
   const folderCamera: StoredFolder = {
     id: 'fld-camera',
-    name: 'Camera Roll',
+    name: 'Фото',
     parentId: null,
     createdAt: new Date(now - 86400000 * 14).toISOString(),
   };
   const folderDocs: StoredFolder = {
     id: 'fld-docs',
-    name: 'Documents',
+    name: 'Документы',
     parentId: null,
     createdAt: new Date(now - 86400000 * 10).toISOString(),
   };
   const folderNotes: StoredFolder = {
     id: 'fld-notes',
-    name: 'Notes',
+    name: 'Заметки',
     parentId: null,
     createdAt: new Date(now - 86400000 * 7).toISOString(),
   };
 
   const albumTravel: StoredAlbum = {
     id: 'alb-travel',
-    name: 'Trips & Landscapes',
+    name: 'Путешествия и пейзажи',
     coverFileId: null,
     createdAt: new Date(now - 86400000 * 6).toISOString(),
   };
   const albumStudio: StoredAlbum = {
     id: 'alb-studio',
-    name: 'Architecture & Daily',
+    name: 'Город и будни',
     coverFileId: null,
     createdAt: new Date(now - 86400000 * 4).toISOString(),
   };
@@ -1342,3 +1369,4 @@ startServer().catch((err) => {
   console.error('Failed to start LocalCloudMobile server:', err);
   process.exit(1);
 });
+
