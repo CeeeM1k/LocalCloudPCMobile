@@ -55,8 +55,11 @@ export interface WifiSyncSettings {
   conflictPolicy: 'skip_hash' | 'keep_both' | 'overwrite';
   twoWayDelete: boolean;
   syncFolders: SyncFolderRule[];
+  syncRootPath: string;
   lastSyncAt: string | null;
 }
+
+export interface PairedDevice { id: string; name: string; folderPath: string; pairedAt: string; lastSeenAt: string | null; }
 
 export interface SyncLogEntry {
   id: string;
@@ -93,6 +96,7 @@ export interface VaultSnapshot {
   stats: VaultStorageStats;
   network: VaultNetworkInfo;
   syncSettings: WifiSyncSettings;
+  pairedDevices: PairedDevice[];
   syncLogs: SyncLogEntry[];
   hasLockedPin: boolean;
 }
@@ -111,4 +115,3 @@ export interface AndroidProjectFile {
   content: string;
   size: number;
 }
-

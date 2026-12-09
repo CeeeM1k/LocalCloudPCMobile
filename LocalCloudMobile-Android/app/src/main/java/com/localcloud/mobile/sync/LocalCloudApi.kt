@@ -23,10 +23,12 @@ class LocalCloudApi {
         .writeTimeout(120, TimeUnit.SECONDS)
         .build()
 
-    suspend fun handshake(baseUrl: String): Result<HandshakeResponse> = withContext(Dispatchers.IO) {
+    suspend fun handshake(baseUrl: String, token: String = ""): Result<HandshakeResponse> = withContext(Dispatchers.IO) {
         runCatching {
             val clean = baseUrl.trimEnd('/')
-            val req = Request.Builder().url("$clean/api/sync/handshake").get().build()
+            val builder = Request.Builder().url("$clean/api/sync/handshake").get()
+            if (token.isNotBlank()) builder.header("Authorization", "Bearer $token")
+            val req = builder.build()
             client.newCall(req).execute().use { res ->
                 check(res.isSuccessful) { "HTTP ${res.code}" }
                 val obj = JSONObject(res.body?.string().orEmpty())
@@ -39,9 +41,39 @@ class LocalCloudApi {
         }
     }
 
-    suspend fun fetchRemoteHashes(baseUrl: String): Set<String> = withContext(Dispatchers.IO) {
+    suspend fun pairDevice(baseUrl: String, pairingCode: String, deviceName: String): Result<Triple<String, String, String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = JSONObject().put("pairingCode", pairingCode).put("deviceName", deviceName)
+            val req = Request.Builder()
+                .url("${baseUrl.trimEnd('/')}/api/devices/pair")
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { response ->
+                val body = JSONObject(response.body?.string().orEmpty())
+                check(response.isSuccessful) { body.optString("error", "Не удалось связать устройства.") }
+                Triple(body.getString("deviceToken"), body.optString("pcDeviceName", "Компьютер"), body.optString("deviceFolder", ""))
+            }
+        }
+    }
+
+    suspend fun heartbeat(baseUrl: String, token: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url("${baseUrl.trimEnd('/')}/api/devices/heartbeat")
+                .header("Authorization", "Bearer $token")
+                .post("{}".toRequestBody("application/json".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { response ->
+                val body = JSONObject(response.body?.string().orEmpty())
+                check(response.isSuccessful) { body.optString("error", "Нет связи с компьютером.") }
+                body.optString("pcDeviceName", "Компьютер")
+            }
+        }
+    }
+
+    suspend fun fetchRemoteHashes(baseUrl: String, token: String): Set<String> = withContext(Dispatchers.IO) {
         val clean = baseUrl.trimEnd('/')
-        val req = Request.Builder().url("$clean/api/sync/manifest").get().build()
+        val req = Request.Builder().url("$clean/api/sync/manifest").header("Authorization", "Bearer $token").get().build()
         client.newCall(req).execute().use { res ->
             if (!res.isSuccessful) return@withContext emptySet()
             val obj = JSONObject(res.body?.string().orEmpty())
@@ -60,6 +92,7 @@ class LocalCloudApi {
         fileName: String,
         mimeType: String,
         deviceFolder: String,
+        token: String,
         bytes: ByteArray
     ): Boolean = withContext(Dispatchers.IO) {
         val clean = baseUrl.trimEnd('/')
@@ -70,6 +103,7 @@ class LocalCloudApi {
             .header("X-File-Name", encodedName)
             .header("X-Mime-Type", mimeType)
             .header("X-Device-Folder", deviceFolder)
+            .header("Authorization", "Bearer $token")
             .post(body)
             .build()
 
@@ -83,4 +117,3 @@ class LocalCloudApi {
         }
     }
 }
-

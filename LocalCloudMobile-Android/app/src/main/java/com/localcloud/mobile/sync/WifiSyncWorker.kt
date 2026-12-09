@@ -33,14 +33,16 @@ class WifiSyncWorker(
     override suspend fun doWork(): Result {
         val config = settingsStore.config.value
         if (!config.enabled) return Result.success()
+        if (config.pcDeviceToken.isBlank()) return Result.success()
         if (config.wifiOnly && !isOnWifi()) return Result.retry()
         if (!passesBatteryRules(config.chargingOnly, config.minBatteryPercent)) return Result.retry()
 
-        val handshake = api.handshake(config.pcHostUrl)
+        val handshake = api.handshake(config.pcHostUrl, config.pcDeviceToken)
         if (handshake.isFailure) return Result.retry()
+        if (api.heartbeat(config.pcHostUrl, config.pcDeviceToken).isFailure) return Result.retry()
 
         val remoteHashes = if (config.conflictPolicy == ConflictPolicy.SKIP_HASH) {
-            api.fetchRemoteHashes(config.pcHostUrl)
+            api.fetchRemoteHashes(config.pcHostUrl, config.pcDeviceToken)
         } else {
             emptySet()
         }
@@ -88,7 +90,8 @@ class WifiSyncWorker(
                     settingsStore.markMediaSynced(mediaKey)
                     continue
                 }
-                if (api.uploadMediaBytes(config.pcHostUrl, name, mime, relPath.ifBlank { "DCIM/Camera" }, bytes)) {
+                val deviceTargetPath = "local:${config.pcDeviceFolder}"
+                if (api.uploadMediaBytes(config.pcHostUrl, name, mime, deviceTargetPath, config.pcDeviceToken, bytes)) {
                     settingsStore.markMediaSynced(mediaKey)
                 }
             }
@@ -152,4 +155,3 @@ class WifiSyncWorker(
         }
     }
 }
-

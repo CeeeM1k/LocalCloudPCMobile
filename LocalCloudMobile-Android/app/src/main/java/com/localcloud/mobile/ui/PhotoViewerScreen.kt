@@ -109,10 +109,10 @@ fun PhotoViewerScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад", tint = Color.White)
                 }
                 IconButton(onClick = { showInfoSheet = !showInfoSheet }) {
-                    Icon(Icons.Rounded.Info, contentDescription = "Details", tint = Color.White)
+                    Icon(Icons.Rounded.Info, contentDescription = "Сведения", tint = Color.White)
                 }
             }
         }
@@ -133,16 +133,15 @@ fun PhotoViewerScreen(
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
                 IconButton(onClick = { onShare(current) }) {
-                    Icon(Icons.Rounded.Share, contentDescription = "Share", tint = Color.White)
+                    Icon(Icons.Rounded.Share, contentDescription = "Поделиться", tint = Color.White)
                 }
                 IconButton(onClick = { onFavorite(current) }) {
-                    Icon(Icons.Rounded.StarBorder, contentDescription = "Favorite", tint = Color.White)
+                    Icon(Icons.Rounded.StarBorder, contentDescription = "В избранное", tint = Color.White)
                 }
                 IconButton(onClick = { onDelete(current) }) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Trash", tint = Color.White)
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Удалить", tint = Color.White)
                 }
             }
         }
     }
 }
-

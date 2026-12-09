@@ -16,9 +16,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -95,12 +93,12 @@ fun LocalCloudApp() {
             TopAppBar(
                 title = {
                     Text(
-                        text = if (selectedIds.isNotEmpty()) "${selectedIds.size} selected" else "LocalCloud Photos"
+                        text = if (selectedIds.isNotEmpty()) "Выбрано: ${selectedIds.size}" else "LocalCloud Фото"
                     )
                 },
                 actions = {
                     IconButton(onClick = { WifiSyncWorker.syncNow(context) }) {
-                        Icon(Icons.Rounded.Sync, contentDescription = "Sync now")
+                        Icon(Icons.Rounded.Sync, contentDescription = "Sync")
                     }
                 }
             )
@@ -111,25 +109,13 @@ fun LocalCloudApp() {
                     selected = currentTab == 0,
                     onClick = { currentTab = 0 },
                     icon = { Icon(Icons.Rounded.PhotoLibrary, contentDescription = null) },
-                    label = { Text("Photos") }
+                    label = { Text("Фото") }
                 )
                 NavigationBarItem(
                     selected = currentTab == 1,
                     onClick = { currentTab = 1 },
-                    icon = { Icon(Icons.Rounded.Collections, contentDescription = null) },
-                    label = { Text("Collections") }
-                )
-                NavigationBarItem(
-                    selected = currentTab == 2,
-                    onClick = { currentTab = 2 },
-                    icon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    label = { Text("Search") }
-                )
-                NavigationBarItem(
-                    selected = currentTab == 3,
-                    onClick = { currentTab = 3 },
                     icon = { Icon(Icons.Rounded.Sync, contentDescription = null) },
-                    label = { Text("Sync") }
+                    label = { Text("Синхронизация") }
                 )
             }
         }
@@ -157,15 +143,18 @@ fun LocalCloudApp() {
                             viewingIndex = photos.indexOfFirst { it.uri == mem.coverUri }.coerceAtLeast(0)
                         }
                     )
-                    3 -> SyncSettingsScreen(
+                    1 -> SyncSettingsScreen(
                         settingsStore = settingsStore,
                         discoveredHosts = discoveredHosts,
                         onSyncNow = { WifiSyncWorker.syncNow(context) }
                     )
-                    else -> SyncSettingsScreen(
-                        settingsStore = settingsStore,
-                        discoveredHosts = discoveredHosts,
-                        onSyncNow = { WifiSyncWorker.syncNow(context) }
+                    else -> PhotosTimelineScreen(
+                        photos = photos,
+                        memories = emptyList(),
+                        selectedIds = selectedIds,
+                        onToggleSelect = { id -> selectedIds = if (selectedIds.contains(id)) selectedIds - id else selectedIds + id },
+                        onOpenPhoto = { photo -> viewingIndex = photos.indexOfFirst { it.id == photo.id }.coerceAtLeast(0) },
+                        onOpenMemory = {}
                     )
                 }
             }
@@ -175,7 +164,7 @@ fun LocalCloudApp() {
 
 private fun queryDevicePhotos(context: android.content.Context): List<DevicePhoto> {
     val result = mutableListOf<DevicePhoto>()
-    val formatter = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
+    val formatter = SimpleDateFormat("d MMMM yyyy", Locale("ru"))
     val projection = arrayOf(
         MediaStore.Images.Media._ID,
         MediaStore.Images.Media.DISPLAY_NAME,
@@ -201,7 +190,7 @@ private fun queryDevicePhotos(context: android.content.Context): List<DevicePhot
                 DevicePhoto(
                     id = id,
                     uri = uri,
-                    displayName = cursor.getString(nameCol) ?: "Photo",
+                    displayName = cursor.getString(nameCol) ?: "Image",
                     dateGroup = if (taken > 0) formatter.format(Date(taken)) else "Recent",
                     syncedToPc = false,
                     folder = cursor.getString(pathCol) ?: "DCIM/Camera"
@@ -211,4 +200,3 @@ private fun queryDevicePhotos(context: android.content.Context): List<DevicePhot
     }
     return result
 }
-

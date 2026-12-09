@@ -21,6 +21,8 @@ data class WifiSyncConfig(
     val enabled: Boolean = true,
     val pcHostUrl: String = "http://192.168.1.42:3000",
     val pcDeviceName: String = "PC LocalCloud Host",
+    val pcDeviceToken: String = "",
+    val pcDeviceFolder: String = "",
     val pairingCode: String = "",
     val discoveryMdns: Boolean = true,
     val wifiOnly: Boolean = true,
@@ -67,6 +69,8 @@ class SyncSettingsStore(context: Context) {
                 enabled = obj.optBoolean("enabled", true),
                 pcHostUrl = obj.optString("pcHostUrl", "http://192.168.1.42:3000"),
                 pcDeviceName = obj.optString("pcDeviceName", "PC LocalCloud Host"),
+                pcDeviceToken = obj.optString("pcDeviceToken", ""),
+                pcDeviceFolder = obj.optString("pcDeviceFolder", ""),
                 pairingCode = obj.optString("pairingCode", ""),
                 discoveryMdns = obj.optBoolean("discoveryMdns", true),
                 wifiOnly = obj.optBoolean("wifiOnly", true),
@@ -91,6 +95,8 @@ class SyncSettingsStore(context: Context) {
             put("enabled", updated.enabled)
             put("pcHostUrl", updated.pcHostUrl)
             put("pcDeviceName", updated.pcDeviceName)
+            put("pcDeviceToken", updated.pcDeviceToken)
+            put("pcDeviceFolder", updated.pcDeviceFolder)
             put("pairingCode", updated.pairingCode)
             put("discoveryMdns", updated.discoveryMdns)
             put("wifiOnly", updated.wifiOnly)
@@ -122,4 +128,3 @@ class SyncSettingsStore(context: Context) {
         prefs.edit().putStringSet("synced_media_keys", HashSet(syncedMedia)).apply()
     }
 }
-

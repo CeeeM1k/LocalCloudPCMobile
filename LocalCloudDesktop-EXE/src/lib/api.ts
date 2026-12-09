@@ -190,6 +190,18 @@ export async function updateSyncSettings(settings: Partial<WifiSyncSettings>): P
   return data.syncSettings;
 }
 
+async function deviceRequest<T>(url: string, method: string, body?: unknown): Promise<T> {
+  const res = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
+  if (!res.ok) throw new Error('Не удалось обновить список устройств.');
+  return (await res.json()) as T;
+}
+export async function updatePairedDevice(id: string, patch: { name?: string; folderPath?: string }): Promise<void> {
+  await deviceRequest(`/api/devices/${encodeURIComponent(id)}`, 'PATCH', patch);
+}
+export async function removePairedDevice(id: string): Promise<void> {
+  await deviceRequest(`/api/devices/${encodeURIComponent(id)}`, 'DELETE');
+}
+
 export async function testPcHandshake(targetUrl?: string): Promise<{
   service: string;
   pcDeviceName: string;
@@ -285,5 +297,4 @@ export async function downloadZipArchive(url: string, filename: string): Promise
   anchor.remove();
   setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
 }
-
 

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Tray, shell } = require('electron');
+const { app, BrowserWindow, Menu, Tray, shell, dialog, ipcMain } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
@@ -64,6 +64,7 @@ function createWindow() {
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
+      preload: path.join(__dirname, 'preload.cjs'),
     },
   });
 
@@ -91,6 +92,13 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  ipcMain.handle('localcloud:choose-folder', async (_event, currentPath) => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      properties: ['openDirectory', 'createDirectory'],
+      ...(typeof currentPath === 'string' && currentPath ? { defaultPath: currentPath } : {}),
+    });
+    return result.canceled ? null : result.filePaths[0];
+  });
   startLocalServer();
   createWindow();
 
@@ -120,4 +128,3 @@ app.on('before-quit', () => {
   if (bonjour) bonjour.unpublishAll(() => bonjour.destroy());
   if (serverProc) serverProc.kill();
 });
-

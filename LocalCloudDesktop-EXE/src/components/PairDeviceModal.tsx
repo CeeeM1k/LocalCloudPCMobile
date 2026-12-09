@@ -6,11 +6,12 @@ import { QrCodeBlock } from './QrCodeBlock';
 interface PairDeviceModalProps {
   open: boolean;
   network: VaultNetworkInfo | null;
+  pairingCode: string;
   contained?: boolean;
   onClose: () => void;
 }
 
-export function PairDeviceModal({ open, network, contained = false, onClose }: PairDeviceModalProps) {
+export function PairDeviceModal({ open, network, pairingCode, contained = false, onClose }: PairDeviceModalProps) {
   const [selectedUrlIndex, setSelectedUrlIndex] = useState(0);
   const [copied, setCopied] = useState(false);
 
@@ -19,14 +20,15 @@ export function PairDeviceModal({ open, network, contained = false, onClose }: P
   const candidates = Array.from(
     new Set(
       [
-        window.location.origin,
-        ...(network?.appUrl ? [network.appUrl] : []),
         ...(network?.lanUrls || []),
+        ...(network?.appUrl ? [network.appUrl] : []),
+        window.location.origin,
       ].filter(Boolean),
     ),
   );
 
   const activeUrl = candidates[selectedUrlIndex] || window.location.origin;
+  const activePairPayload = JSON.stringify({ url: activeUrl, pairingCode });
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(activeUrl);
@@ -71,7 +73,7 @@ export function PairDeviceModal({ open, network, contained = false, onClose }: P
           </p>
 
           <div className="flex justify-center py-2">
-            <QrCodeBlock value={activeUrl} size={190} label="LocalCloudMobile Access" />
+            <QrCodeBlock value={activePairPayload} size={190} label="LocalCloud: подключение телефона" />
           </div>
 
           {candidates.length > 1 && (
@@ -120,4 +122,3 @@ export function PairDeviceModal({ open, network, contained = false, onClose }: P
     </div>
   );
 }
-

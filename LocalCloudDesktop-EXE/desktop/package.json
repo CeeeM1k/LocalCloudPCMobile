@@ -16,6 +16,7 @@
     },
     "files": [
       "main.cjs",
+      "preload.cjs",
       "server.cjs",
       "package.json"
     ],
@@ -50,4 +51,3 @@
     "esbuild": "^0.25.0"
   }
 }
-

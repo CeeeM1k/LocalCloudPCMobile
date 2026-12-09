@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import zlib from 'node:zlib';
 import dotenv from 'dotenv';
 import express from 'express';
 import type { Request, Response } from 'express';
@@ -67,7 +66,17 @@ interface WifiSyncSettings {
   conflictPolicy: 'skip_hash' | 'keep_both' | 'overwrite';
   twoWayDelete: boolean;
   syncFolders: SyncFolderRule[];
+  syncRootPath: string;
   lastSyncAt: string | null;
+}
+
+interface PairedDevice {
+  id: string;
+  name: string;
+  token: string;
+  folderPath: string;
+  pairedAt: string;
+  lastSeenAt: string | null;
 }
 
 interface SyncLogEntry {
@@ -86,6 +95,7 @@ interface VaultDatabase {
   albums: StoredAlbum[];
   files: StoredFile[];
   syncSettings: WifiSyncSettings;
+  pairedDevices: PairedDevice[];
   syncLogs: SyncLogEntry[];
   lockedPinHash: string | null;
 }
@@ -99,9 +109,6 @@ const VAULT_ROOT = process.env.LOCALCLOUD_DATA_DIR
   : path.resolve(process.cwd(), 'vault-data');
 const FILES_DIR = path.join(VAULT_ROOT, 'files');
 const INDEX_PATH = path.join(VAULT_ROOT, 'index.json');
-const ANDROID_DIR = path.resolve(APP_ROOT, 'android');
-const DESKTOP_DIR = path.resolve(APP_ROOT, 'desktop');
-const CI_DIR = path.resolve(APP_ROOT, '.github');
 const sseClients = new Set<Response>();
 
 function broadcastSyncEvent(reason = 'vault_updated'): void {
@@ -145,6 +152,27 @@ function sha256Buffer(buf: Buffer): string {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
+function copyForPairedDevice(device: PairedDevice, fileName: string, buffer: Buffer): string {
+  ensureDir(device.folderPath);
+  const extension = path.extname(fileName);
+  const base = path.basename(fileName, extension);
+  let targetPath = path.join(device.folderPath, fileName);
+  let index = 1;
+  while (fs.existsSync(targetPath)) {
+    targetPath = path.join(device.folderPath, `${base} (${index++})${extension}`);
+  }
+  fs.writeFileSync(targetPath, buffer, { flag: 'wx' });
+  return targetPath;
+}
+
+function validateDeviceFolder(root: string, requested: string | undefined): string {
+  const rootPath = path.resolve(root);
+  const targetPath = requested && path.isAbsolute(requested) ? path.resolve(requested) : rootPath;
+  const relative = path.relative(rootPath, targetPath);
+  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return rootPath;
+  return targetPath;
+}
+
 function getSafeExtension(fileName: string, mimeType: string): string {
   const ext = path.extname(fileName).replace(/[^a-zA-Z0-9.]/g, '').slice(0, 12);
   if (ext.startsWith('.') && ext.length > 1) {
@@ -165,7 +193,7 @@ function defaultSyncSettings(): WifiSyncSettings {
     enabled: true,
     pcHostUrl: lan.lanUrls[0] || lan.appUrl || `http://192.168.1.42:${PORT}`,
     pcDeviceName: `${os.hostname()} (localcloud)`,
-    pairingCode: '482910',
+    pairingCode: String(crypto.randomInt(100000, 1000000)),
     discoveryMdns: true,
     wifiOnly: true,
     allowedSsids: ['Home-WiFi-5G'],
@@ -180,6 +208,7 @@ function defaultSyncSettings(): WifiSyncSettings {
       { path: 'Movies/ScreenRecordings', label: 'Screen Recordings', enabled: false },
       { path: 'Download', label: 'Downloads', enabled: false },
     ],
+    syncRootPath: path.join(VAULT_ROOT, 'Synced'),
     lastSyncAt: new Date().toISOString(),
   };
 }
@@ -198,7 +227,13 @@ function readDb(): VaultDatabase {
     if (!parsed.schemaVersion || parsed.schemaVersion < 2) {
       throw new Error(`Unsupported vault schema version: ${parsed.schemaVersion ?? 'missing'}`);
     }
-    return parsed as VaultDatabase;
+    const db = parsed as VaultDatabase;
+    db.pairedDevices ??= [];
+    db.syncSettings = { ...defaultSyncSettings(), ...db.syncSettings };
+    if (!parsed.syncSettings?.pairingCode || parsed.syncSettings.pairingCode === '482910') {
+      db.syncSettings.pairingCode = String(crypto.randomInt(100000, 1000000));
+    }
+    return db;
   } catch (error) {
     const backupPath = `${INDEX_PATH}.corrupt-${Date.now()}.bak`;
     try {
@@ -423,6 +458,7 @@ Mobile companion synced with your desktop **localcloud** host over local Wi-Fi.
     albums: [albumTravel, albumStudio],
     files,
     syncSettings: defaultSyncSettings(),
+    pairedDevices: [],
     syncLogs: syncLogs.slice(0, 30),
     lockedPinHash: null,
   };
@@ -513,154 +549,6 @@ function toPublicFile(file: StoredFile) {
   };
 }
 
-function collectAndroidFiles(dir: string, baseDir: string): Array<{ path: string; content: string; size: number }> {
-  if (!fs.existsSync(dir)) return [];
-  const results: Array<{ path: string; content: string; size: number }> = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      results.push(...collectAndroidFiles(full, baseDir));
-    } else if (entry.isFile()) {
-      const rel = path.relative(baseDir, full).replace(/\\/g, '/');
-      const content = fs.readFileSync(full, 'utf8');
-      results.push({ path: rel, content, size: Buffer.byteLength(content, 'utf8') });
-    }
-  }
-  return results.sort((a, b) => a.path.localeCompare(b.path));
-}
-
-function collectZipEntries(
-  dir: string,
-  baseDir: string,
-  zipPrefix: string,
-): Array<{ name: string; data: Buffer }> {
-  if (!fs.existsSync(dir)) return [];
-  const results: Array<{ name: string; data: Buffer }> = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name === 'node_modules' || entry.name === 'dist-exe' || entry.name === 'build') continue;
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      results.push(...collectZipEntries(full, baseDir, zipPrefix));
-    } else if (entry.isFile()) {
-      const rel = path.relative(baseDir, full).replace(/\\/g, '/');
-      results.push({ name: `${zipPrefix}/${rel}`, data: fs.readFileSync(full) });
-    }
-  }
-  return results;
-}
-
-// Pure Node CRC32 + Store ZIP archive builder (zero external dependencies)
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let i = 0; i < 256; i++) {
-    let c = i;
-    for (let k = 0; k < 8; k++) {
-      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    }
-    table[i] = c >>> 0;
-  }
-  return table;
-})();
-
-function crc32(buf: Buffer): number {
-  let c = 0xffffffff;
-  for (let i = 0; i < buf.length; i++) {
-    c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
-  }
-  return (c ^ 0xffffffff) >>> 0;
-}
-
-function getDosDateTime(date = new Date()): { dosTime: number; dosDate: number } {
-  const year = Math.max(1980, Math.min(2107, date.getFullYear()));
-  const month = date.getMonth() + 1; // 1..12
-  const day = date.getDate(); // 1..31
-  const hours = date.getHours();
-  const minutes = date.getMinutes();
-  const seconds = Math.floor(date.getSeconds() / 2);
-  const dosTime = (hours << 11) | (minutes << 5) | seconds;
-  const dosDate = ((year - 1980) << 9) | (month << 5) | day;
-  return { dosTime, dosDate };
-}
-
-function buildZipBuffer(entries: Array<{ name: string; data: Buffer }>): Buffer {
-  const localParts: Buffer[] = [];
-  const centralParts: Buffer[] = [];
-  const seen = new Set<string>();
-  const { dosTime, dosDate } = getDosDateTime();
-  let offset = 0;
-  let count = 0;
-
-  for (const entry of entries) {
-    const cleanName = entry.name.replace(/\\/g, '/').replace(/^\/+/, '');
-    if (!cleanName || seen.has(cleanName)) continue;
-    seen.add(cleanName);
-    count += 1;
-
-    const nameBuf = Buffer.from(cleanName, 'utf8');
-    const isAscii = /^[\x20-\x7e]*$/.test(cleanName);
-    const flags = isAscii ? 0 : 0x0800;
-    const crc = crc32(entry.data);
-    const uncompressedSize = entry.data.length;
-
-    const deflated = entry.data.length > 0 ? zlib.deflateRawSync(entry.data, { level: 6 }) : entry.data;
-    const useDeflate = deflated.length < uncompressedSize;
-    const payload = useDeflate ? deflated : entry.data;
-    const method = useDeflate ? 8 : 0;
-    const versionNeeded = useDeflate ? 20 : 10;
-    const compressedSize = payload.length;
-
-    const localHeader = Buffer.alloc(30);
-    localHeader.writeUInt32LE(0x04034b50, 0);
-    localHeader.writeUInt16LE(versionNeeded, 4);
-    localHeader.writeUInt16LE(flags, 6);
-    localHeader.writeUInt16LE(method, 8);
-    localHeader.writeUInt16LE(dosTime, 10);
-    localHeader.writeUInt16LE(dosDate, 12);
-    localHeader.writeUInt32LE(crc, 14);
-    localHeader.writeUInt32LE(compressedSize, 18);
-    localHeader.writeUInt32LE(uncompressedSize, 22);
-    localHeader.writeUInt16LE(nameBuf.length, 26);
-    localHeader.writeUInt16LE(0, 28);
-
-    localParts.push(localHeader, nameBuf, payload);
-
-    const centralHeader = Buffer.alloc(46);
-    centralHeader.writeUInt32LE(0x02014b50, 0);
-    centralHeader.writeUInt16LE(0x0014, 4); // MS-DOS/Windows compatible PKZIP 2.0
-    centralHeader.writeUInt16LE(versionNeeded, 6);
-    centralHeader.writeUInt16LE(flags, 8);
-    centralHeader.writeUInt16LE(method, 10);
-    centralHeader.writeUInt16LE(dosTime, 12);
-    centralHeader.writeUInt16LE(dosDate, 14);
-    centralHeader.writeUInt32LE(crc, 16);
-    centralHeader.writeUInt32LE(compressedSize, 20);
-    centralHeader.writeUInt32LE(uncompressedSize, 24);
-    centralHeader.writeUInt16LE(nameBuf.length, 28);
-    centralHeader.writeUInt16LE(0, 30);
-    centralHeader.writeUInt16LE(0, 32);
-    centralHeader.writeUInt16LE(0, 34);
-    centralHeader.writeUInt16LE(0, 36);
-    centralHeader.writeUInt32LE(0x00000020, 38); // FILE_ATTRIBUTE_ARCHIVE
-    centralHeader.writeUInt32LE(offset, 42);
-
-    centralParts.push(centralHeader, nameBuf);
-    offset += localHeader.length + nameBuf.length + compressedSize;
-  }
-
-  const centralDir = Buffer.concat(centralParts);
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);
-  eocd.writeUInt16LE(0, 4);
-  eocd.writeUInt16LE(0, 6);
-  eocd.writeUInt16LE(count, 8);
-  eocd.writeUInt16LE(count, 10);
-  eocd.writeUInt32LE(centralDir.length, 12);
-  eocd.writeUInt32LE(offset, 16);
-  eocd.writeUInt16LE(0, 20);
-
-  return Buffer.concat([...localParts, centralDir, eocd]);
-}
-
 async function startServer() {
   readDb();
 
@@ -678,7 +566,8 @@ async function startServer() {
       files: db.files.map(toPublicFile),
       stats: getStorageStats(db),
       network: getNetworkInfo(),
-      syncSettings: { ...db.syncSettings, pairingCode: undefined },
+      syncSettings: db.syncSettings,
+      pairedDevices: db.pairedDevices.map(({ token: _token, ...device }) => device),
       syncLogs: db.syncLogs,
       hasLockedPin: Boolean(db.lockedPinHash),
     });
@@ -720,6 +609,74 @@ async function startServer() {
     });
   });
 
+  app.post('/api/devices/pair', express.json(), (req: Request, res: Response) => {
+    const db = readDb();
+    const code = typeof req.body?.pairingCode === 'string' ? req.body.pairingCode.trim() : '';
+    const name = typeof req.body?.deviceName === 'string' ? sanitizeFolderName(req.body.deviceName) : 'Телефон';
+    if (!code || code !== db.syncSettings.pairingCode) {
+      res.status(403).json({ error: 'Код сопряжения неверен или уже использован.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const requestedPath = typeof req.body?.folderPath === 'string' ? req.body.folderPath.trim() : '';
+    const folderPath = validateDeviceFolder(db.syncSettings.syncRootPath, requestedPath || path.join(db.syncSettings.syncRootPath, name));
+    const device: PairedDevice = {
+      id: `dev-${crypto.randomUUID().slice(0, 12)}`,
+      name,
+      token: crypto.randomBytes(32).toString('hex'),
+      folderPath,
+      pairedAt: now,
+      lastSeenAt: now,
+    };
+    db.pairedDevices = db.pairedDevices.filter((existing) => existing.name !== name);
+    db.pairedDevices.push(device);
+    db.syncSettings.pairingCode = String(crypto.randomInt(100000, 1000000));
+    writeDb(db);
+    const { token: _token, ...publicDevice } = device;
+    res.status(201).json({ device: publicDevice, deviceToken: device.token, deviceFolder: device.folderPath, pcDeviceName: db.syncSettings.pcDeviceName });
+  });
+
+  app.post('/api/devices/heartbeat', express.json(), (req: Request, res: Response) => {
+    const bearer = req.header('Authorization')?.match(/^Bearer\s+(.+)$/i)?.[1];
+    const db = readDb();
+    const device = db.pairedDevices.find((item) => item.token === bearer);
+    if (!device) {
+      res.status(401).json({ error: 'Телефон не сопряжён с этим компьютером.' });
+      return;
+    }
+    device.lastSeenAt = new Date().toISOString();
+    writeDb(db);
+    res.json({ connected: true, pcDeviceName: db.syncSettings.pcDeviceName, deviceName: device.name });
+  });
+
+  app.patch('/api/devices/:id', express.json(), (req: Request, res: Response) => {
+    const db = readDb();
+    const device = db.pairedDevices.find((item) => item.id === req.params.id);
+    if (!device) {
+      res.status(404).json({ error: 'Устройство не найдено.' });
+      return;
+    }
+    if (typeof req.body?.name === 'string') device.name = sanitizeFolderName(req.body.name);
+    if (typeof req.body?.folderPath === 'string') {
+      device.folderPath = validateDeviceFolder(db.syncSettings.syncRootPath, req.body.folderPath.trim());
+    }
+    writeDb(db);
+    const { token: _token, ...publicDevice } = device;
+    res.json({ device: publicDevice });
+  });
+
+  app.delete('/api/devices/:id', (req: Request, res: Response) => {
+    const db = readDb();
+    const initialCount = db.pairedDevices.length;
+    db.pairedDevices = db.pairedDevices.filter((item) => item.id !== req.params.id);
+    if (db.pairedDevices.length === initialCount) {
+      res.status(404).json({ error: 'Устройство не найдено.' });
+      return;
+    }
+    writeDb(db);
+    res.json({ removed: true });
+  });
+
   app.get('/api/sync/manifest', (_req: Request, res: Response) => {
     const db = readDb();
     res.json({
@@ -738,7 +695,7 @@ async function startServer() {
 
   app.get('/api/sync/settings', (_req: Request, res: Response) => {
     const db = readDb();
-    res.json({ syncSettings: { ...db.syncSettings, pairingCode: undefined } });
+    res.json({ syncSettings: db.syncSettings });
   });
 
   app.put('/api/sync/settings', express.json(), (req: Request, res: Response) => {
@@ -747,6 +704,9 @@ async function startServer() {
     db.syncSettings = {
       ...db.syncSettings,
       ...incoming,
+      syncRootPath: typeof incoming.syncRootPath === 'string' && path.isAbsolute(incoming.syncRootPath.trim())
+        ? path.resolve(incoming.syncRootPath.trim())
+        : db.syncSettings.syncRootPath,
       syncFolders: Array.isArray(incoming.syncFolders)
         ? incoming.syncFolders
         : db.syncSettings.syncFolders,
@@ -964,6 +924,12 @@ async function startServer() {
       const sha = sha256Buffer(buffer);
 
       const db = readDb();
+      const authToken = req.header('Authorization')?.match(/^Bearer\s+(.+)$/i)?.[1];
+      const pairedDevice = authToken ? db.pairedDevices.find((device) => device.token === authToken) : undefined;
+      if (authToken && !pairedDevice) {
+        res.status(401).json({ error: 'Телефон не сопряжён с этим компьютером.' });
+        return;
+      }
       if (folderId && !db.folders.some((f) => f.id === folderId)) {
         res.status(400).json({ error: 'Target folder does not exist.' });
         return;
@@ -983,6 +949,19 @@ async function startServer() {
       const filePath = path.join(FILES_DIR, diskName);
 
       fs.writeFileSync(filePath, buffer);
+      if (pairedDevice) {
+        try {
+          const relativePath = sanitizeFileName(deviceFolder.replace(/[\\/]+/g, '_'));
+          const targetFolder = deviceFolder.startsWith('local:')
+            ? validateDeviceFolder(db.syncSettings.syncRootPath, deviceFolder.slice(6))
+            : path.join(pairedDevice.folderPath, relativePath);
+          copyForPairedDevice({ ...pairedDevice, folderPath: targetFolder }, name, buffer);
+        } catch (folderError) {
+          fs.rmSync(filePath, { force: true });
+          throw folderError;
+        }
+        pairedDevice.lastSeenAt = new Date().toISOString();
+      }
       const now = new Date().toISOString();
       const syncState: SyncState = db.syncSettings.enabled ? 'synced' : 'pending';
       const albumIds = albumHeader && db.albums.some((a) => a.id === albumHeader) ? [albumHeader] : [];
@@ -1339,77 +1318,6 @@ async function startServer() {
     fs.createReadStream(filePath).pipe(res);
   });
 
-  // --- Native Android Kotlin Project Inspection & ZIP Export ---
-  app.get('/api/android-project/files', (_req: Request, res: Response) => {
-    const files = collectAndroidFiles(ANDROID_DIR, ANDROID_DIR);
-    res.json({ files });
-  });
-
-  app.get('/api/android-project.zip', (_req: Request, res: Response) => {
-    const files = collectAndroidFiles(ANDROID_DIR, ANDROID_DIR);
-    const ciFiles = collectAndroidFiles(CI_DIR, process.cwd());
-    const zipBuf = buildZipBuffer([
-      ...files.map((f) => ({
-        name: `LocalCloudMobile-Android/${f.path}`,
-        data: Buffer.from(f.content, 'utf8'),
-      })),
-      ...ciFiles.map((f) => ({
-        name: `LocalCloudMobile-Android/${f.path}`,
-        data: Buffer.from(f.content, 'utf8'),
-      })),
-    ]);
-    res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Content-Length', String(zipBuf.length));
-    res.setHeader('Content-Disposition', 'attachment; filename="LocalCloudMobile-Android.zip"');
-    res.end(zipBuf);
-  });
-
-  // --- Windows EXE Desktop Project ZIP Export ---
-  app.get('/api/desktop-project.zip', (_req: Request, res: Response) => {
-    const prefix = 'LocalCloudDesktop-EXE';
-    const rootFiles = [
-      'package.json',
-      'server.ts',
-      'tsconfig.json',
-      'vite.config.ts',
-      'index.html',
-      'metadata.json',
-    ];
-    const entries: Array<{ name: string; data: Buffer }> = [
-      ...collectZipEntries(DESKTOP_DIR, APP_ROOT, prefix),
-      ...collectZipEntries(CI_DIR, APP_ROOT, prefix),
-      ...collectZipEntries(path.resolve(APP_ROOT, 'src'), APP_ROOT, prefix),
-    ];
-    for (const file of rootFiles) {
-      const full = path.resolve(APP_ROOT, file);
-      if (fs.existsSync(full)) {
-        entries.push({ name: `${prefix}/${file}`, data: fs.readFileSync(full) });
-      }
-    }
-    const buildBat = [
-      '@echo off',
-      'echo === LocalCloud Windows EXE Builder ===',
-      'call npm install || exit /b 1',
-      'call npm run build || exit /b 1',
-      'cd desktop',
-      'call npm install || exit /b 1',
-      'call npm run bundle:server || exit /b 1',
-      'call npm run dist:win || exit /b 1',
-      'echo Done! Find your .exe inside desktop\\dist-exe\\',
-      'pause',
-      '',
-    ].join('\r\n');
-    entries.push({ name: `${prefix}/build-windows-exe.bat`, data: Buffer.from(buildBat, 'utf8') });
-
-    const zipBuf = buildZipBuffer(entries);
-    res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Content-Length', String(zipBuf.length));
-    res.setHeader('Content-Disposition', 'attachment; filename="LocalCloudDesktop-EXE.zip"');
-    res.end(zipBuf);
-  });
-
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -1434,4 +1342,3 @@ startServer().catch((err) => {
   console.error('Failed to start LocalCloudMobile server:', err);
   process.exit(1);
 });
-
