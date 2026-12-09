@@ -214,7 +214,7 @@ export function PhotoLightboxModal({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Back to timeline"
+            aria-label="К ленте фото"
             className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-white/10 transition-colors"
           >
             <ArrowLeft className="w-5 h-5" />
@@ -229,18 +229,18 @@ export function PhotoLightboxModal({
 
         <div className="flex items-center gap-1 shrink-0">
           <span
-            title={file.syncState === 'synced' ? 'Backed up to PC' : 'Pending Wi-Fi sync'}
+            title={file.syncState === 'synced' ? 'Скопировано на компьютер' : 'Ожидает синхронизации по Wi-Fi'}
             className="hidden sm:inline-flex items-center gap-1.5 text-xs text-white/80 mr-2"
           >
             {file.syncState === 'synced' ? (
               <>
                 <CloudCheck className="w-4 h-4 text-emerald-400" />
-                <span>Synced to PC</span>
+                <span>Синхронизировано с компьютером</span>
               </>
             ) : (
               <>
                 <CloudUpload className="w-4 h-4 text-amber-400" />
-                <span>Pending Wi-Fi</span>
+                <span>Ожидает подключения по Wi-Fi</span>
               </>
             )}
           </span>
@@ -249,7 +249,7 @@ export function PhotoLightboxModal({
             <button
               type="button"
               onClick={() => setZoom((z) => (z > 1 ? 1 : 2))}
-              aria-label={zoom > 1 ? 'Reset zoom' : 'Zoom in'}
+              aria-label={zoom > 1 ? 'Сбросить масштаб' : 'Увеличить'}
               className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-white/10"
             >
               {zoom > 1 ? <ZoomOut className="w-5 h-5" /> : <ZoomIn className="w-5 h-5" />}
@@ -258,7 +258,7 @@ export function PhotoLightboxModal({
           <button
             type="button"
             onClick={() => onToggleOffline(file)}
-            aria-label={isOfflinePinned ? 'Remove offline copy' : 'Save offline'}
+            aria-label={isOfflinePinned ? 'Удалить офлайн-копию' : 'Сохранить офлайн'}
             className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-white/10 ${
               isOfflinePinned ? 'text-emerald-400' : 'text-white'
             }`}
@@ -268,7 +268,7 @@ export function PhotoLightboxModal({
           <button
             type="button"
             onClick={() => onToggleStar(file)}
-            aria-label={file.starred ? 'Remove favorite' : 'Favorite'}
+            aria-label={file.starred ? 'Убрать из избранного' : 'В избранное'}
             className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-white/10 ${
               file.starred ? 'text-amber-400' : 'text-white'
             }`}
@@ -278,7 +278,7 @@ export function PhotoLightboxModal({
           <button
             type="button"
             onClick={() => setDrawer((d) => (d === 'info' ? 'none' : 'info'))}
-            aria-label="Photo details"
+            aria-label="Сведения о фото"
             className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-white/10 ${
               drawer === 'info' ? 'bg-white/20' : ''
             }`}
@@ -294,7 +294,7 @@ export function PhotoLightboxModal({
           <button
             type="button"
             onClick={() => onNavigate(prevFile)}
-            aria-label="Previous item"
+            aria-label="Предыдущее фото"
             className="hidden sm:flex absolute left-3 z-10 w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 items-center justify-center transition-colors"
           >
             <ChevronLeft className="w-6 h-6" />
@@ -304,7 +304,7 @@ export function PhotoLightboxModal({
           <button
             type="button"
             onClick={() => onNavigate(nextFile)}
-            aria-label="Next item"
+            aria-label="Следующее фото"
             className="hidden sm:flex absolute right-3 z-10 w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 items-center justify-center transition-colors"
           >
             <ChevronRight className="w-6 h-6" />
@@ -350,7 +350,7 @@ export function PhotoLightboxModal({
                     onClick={() => setEditingText(false)}
                     className="px-3 py-1.5 rounded-lg text-xs text-slate-300 hover:bg-slate-800 min-h-[36px]"
                   >
-                    Cancel
+                    Отмена
                   </button>
                   <button
                     type="button"
@@ -360,7 +360,7 @@ export function PhotoLightboxModal({
                     }}
                     className="px-3.5 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium min-h-[36px]"
                   >
-                    Save
+                    Сохранить
                   </button>
                 </div>
               ) : (
@@ -369,7 +369,7 @@ export function PhotoLightboxModal({
                   onClick={() => setEditingText(true)}
                   className="px-3 py-1.5 rounded-lg bg-slate-800 text-xs font-medium min-h-[36px]"
                 >
-                  Edit Text
+                  Изменить текст
                 </button>
               )}
             </div>
@@ -397,7 +397,7 @@ export function PhotoLightboxModal({
               onClick={handleDownload}
               className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-medium min-h-[44px]"
             >
-              Download File
+              Скачать файл
             </button>
           </div>
         )}
@@ -410,12 +410,12 @@ export function PhotoLightboxModal({
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-sm font-semibold">
                 {drawer === 'info'
-                  ? 'Photo Details'
+                  ? 'Сведения о фото'
                   : drawer === 'edit'
-                    ? 'Edit Photo'
+                    ? 'Изменить фото'
                     : drawer === 'share'
-                      ? 'Share & QR Code'
-                      : 'Add to Album'}
+                      ? 'Ссылка и QR-код'
+                      : 'Добавить в альбом'}
               </h3>
               <button
                 type="button"
@@ -429,22 +429,22 @@ export function PhotoLightboxModal({
             {drawer === 'info' && (
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-xs">
                 <div>
-                  <span className="block text-slate-400">Device Folder</span>
+                  <span className="block text-slate-400">Папка устройства</span>
                   <span className="font-mono text-slate-100">{file.deviceFolder}</span>
                 </div>
                 <div>
-                  <span className="block text-slate-400">File Size</span>
+                  <span className="block text-slate-400">Размер файла</span>
                   <span className="font-mono tabular-nums text-slate-100">{formatBytes(file.size)}</span>
                 </div>
                 <div>
-                  <span className="block text-slate-400">Wi-Fi PC Backup</span>
+                  <span className="block text-slate-400">Копия на компьютере по Wi-Fi</span>
                   <span className="text-slate-100">
-                    {file.syncState === 'synced' ? 'Backed up (SHA-256)' : 'Queued for Wi-Fi'}
+                    {file.syncState === 'synced' ? 'Сохранено (SHA-256)' : 'В очереди на отправку по Wi-Fi'}
                   </span>
                 </div>
                 <div className="col-span-2">
-                  <span className="block text-slate-400">Camera & Capture</span>
-                  <span className="text-slate-100">{file.cameraMeta || 'Original Media File'}</span>
+                  <span className="block text-slate-400">Камера и съёмка</span>
+                  <span className="text-slate-100">{file.cameraMeta || 'Исходный медиафайл'}</span>
                 </div>
                 <div>
                   <span className="block text-slate-400">SHA-256</span>
@@ -458,7 +458,7 @@ export function PhotoLightboxModal({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <label className="text-xs space-y-1">
                     <span className="flex justify-between text-slate-300">
-                      <span>Brightness</span>
+                      <span>Яркость</span>
                       <span className="font-mono tabular-nums">{brightness}%</span>
                     </span>
                     <input
@@ -472,7 +472,7 @@ export function PhotoLightboxModal({
                   </label>
                   <label className="text-xs space-y-1">
                     <span className="flex justify-between text-slate-300">
-                      <span>Contrast</span>
+                      <span>Контраст</span>
                       <span className="font-mono tabular-nums">{contrast}%</span>
                     </span>
                     <input
@@ -486,7 +486,7 @@ export function PhotoLightboxModal({
                   </label>
                   <label className="text-xs space-y-1">
                     <span className="flex justify-between text-slate-300">
-                      <span>Saturation</span>
+                      <span>Насыщенность</span>
                       <span className="font-mono tabular-nums">{saturate}%</span>
                     </span>
                     <input
@@ -506,7 +506,7 @@ export function PhotoLightboxModal({
                     className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium min-h-[40px]"
                   >
                     <RotateCw className="w-4 h-4" />
-                    <span>Rotate 90°</span>
+                    <span>Повернуть на 90°</span>
                   </button>
                   <div className="flex items-center gap-2">
                     <button
@@ -519,7 +519,7 @@ export function PhotoLightboxModal({
                       }}
                       className="px-3 py-2 rounded-xl text-xs text-slate-300 hover:bg-slate-800 min-h-[40px]"
                     >
-                      Reset
+                      Сбросить
                     </button>
                     <button
                       type="button"
@@ -527,7 +527,7 @@ export function PhotoLightboxModal({
                       onClick={handleSaveCanvasEdit}
                       className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium min-h-[40px]"
                     >
-                      {savingEdit ? 'Saving...' : 'Save to Vault'}
+                      {savingEdit ? 'Сохранение...' : 'Сохранить в хранилище'}
                     </button>
                   </div>
                 </div>
@@ -557,7 +557,7 @@ export function PhotoLightboxModal({
                           className="px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-medium min-h-[40px] inline-flex items-center gap-1.5"
                         >
                           {copiedLink ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                          <span>{copiedLink ? 'Copied' : 'Copy'}</span>
+                          <span>{copiedLink ? 'Скопировано' : 'Копировать'}</span>
                         </button>
                       </div>
                       <button
@@ -565,7 +565,7 @@ export function PhotoLightboxModal({
                         onClick={() => onUpdateShare(file, false)}
                         className="text-xs text-rose-400 hover:underline"
                       >
-                        Revoke Share Link
+                        Отключить ссылку
                       </button>
                     </div>
                   </>
@@ -574,7 +574,7 @@ export function PhotoLightboxModal({
                     <input
                       type="text"
                       inputMode="numeric"
-                      placeholder="Optional PIN (blank = open)"
+                      placeholder="PIN-код (пустое поле — без защиты)"
                       value={pinDraft}
                       onChange={(e) => setPinDraft(e.target.value)}
                       className="flex-1 min-w-[180px] rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs font-mono"
@@ -584,7 +584,7 @@ export function PhotoLightboxModal({
                       onClick={() => onUpdateShare(file, true, pinDraft.trim() || null)}
                       className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-medium min-h-[40px]"
                     >
-                      Generate QR Share Link
+                      Создать QR-ссылку
                     </button>
                   </div>
                 )}
@@ -606,7 +606,7 @@ export function PhotoLightboxModal({
                           : 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
                       }`}
                     >
-                      {album.name} {inAlbum ? '· Added' : ''}
+                      {album.name} {inAlbum ? '· Добавлено' : ''}
                     </button>
                   );
                 })}
@@ -624,7 +624,7 @@ export function PhotoLightboxModal({
           className="flex flex-col items-center justify-center gap-1 min-w-[56px] min-h-[44px] text-white/85 hover:text-white"
         >
           <Share2 className="w-5 h-5" />
-          <span className="text-[11px]">Share</span>
+          <span className="text-[11px]">Поделиться</span>
         </button>
 
         {isImg && (
@@ -634,7 +634,7 @@ export function PhotoLightboxModal({
             className="flex flex-col items-center justify-center gap-1 min-w-[56px] min-h-[44px] text-white/85 hover:text-white"
           >
             <SlidersHorizontal className="w-5 h-5" />
-            <span className="text-[11px]">Edit</span>
+            <span className="text-[11px]">Изменить</span>
           </button>
         )}
 
@@ -644,7 +644,7 @@ export function PhotoLightboxModal({
           className="flex flex-col items-center justify-center gap-1 min-w-[56px] min-h-[44px] text-white/85 hover:text-white"
         >
           <FolderPlus className="w-5 h-5" />
-          <span className="text-[11px]">Album</span>
+          <span className="text-[11px]">Альбом</span>
         </button>
 
         <button
@@ -653,7 +653,7 @@ export function PhotoLightboxModal({
           className="flex flex-col items-center justify-center gap-1 min-w-[56px] min-h-[44px] text-white/85 hover:text-white"
         >
           <Lock className="w-5 h-5" />
-          <span className="text-[11px]">{file.locked ? 'Unlock' : 'Lock'}</span>
+          <span className="text-[11px]">{file.locked ? 'Открыть' : 'Защитить'}</span>
         </button>
 
         <button
@@ -662,7 +662,7 @@ export function PhotoLightboxModal({
           className="hidden sm:flex flex-col items-center justify-center gap-1 min-w-[56px] min-h-[44px] text-white/85 hover:text-white"
         >
           <Download className="w-5 h-5" />
-          <span className="text-[11px]">Save</span>
+          <span className="text-[11px]">Скачать</span>
         </button>
 
         <button
@@ -674,7 +674,7 @@ export function PhotoLightboxModal({
           className="flex flex-col items-center justify-center gap-1 min-w-[56px] min-h-[44px] text-rose-400 hover:text-rose-300"
         >
           <Trash2 className="w-5 h-5" />
-          <span className="text-[11px]">{file.trashed ? 'Delete' : 'Trash'}</span>
+          <span className="text-[11px]">{file.trashed ? 'Удалить' : 'Корзина'}</span>
         </button>
       </footer>
     </motion.div>
