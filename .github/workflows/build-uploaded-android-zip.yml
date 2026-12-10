@@ -1,0 +1,39 @@
+name: Build Android APK from uploaded ZIP
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Extract uploaded Android project
+        run: |
+          test -f "LocalCloudMobile-Android (2).zip"
+          mkdir -p build-input
+          unzip -q "LocalCloudMobile-Android (2).zip" -d build-input
+          test -f "build-input/LocalCloudMobile-Android/settings.gradle.kts"
+
+      - name: Build debug APK
+        run: gradle -p build-input/LocalCloudMobile-Android assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: LocalCloudMobile-Android-APK
+          path: build-input/LocalCloudMobile-Android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
