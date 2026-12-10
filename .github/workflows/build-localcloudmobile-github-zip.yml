@@ -1,0 +1,45 @@
+name: Build LocalCloudMobile GitHub ZIP
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'LocalCloudMobile-GitHub.zip'
+      - '.github/workflows/build-localcloudmobile-github-zip.yml'
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Extract LocalCloudMobile-GitHub.zip
+        run: |
+          test -f "LocalCloudMobile-GitHub.zip"
+          mkdir -p build-input
+          unzip -q "LocalCloudMobile-GitHub.zip" -d build-input
+          test -f "build-input/settings.gradle.kts"
+          test -f "build-input/app/build.gradle.kts"
+
+      - name: Build debug APK
+        run: gradle -p build-input assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: LocalCloudMobile-GitHub-APK
+          path: build-input/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
