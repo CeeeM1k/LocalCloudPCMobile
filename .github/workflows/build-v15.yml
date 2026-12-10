@@ -1,0 +1,42 @@
+name: Build LocalCloudMobile v1.5 APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'LocalCloudMobile-v1.5.zip'
+      - '.github/workflows/build-v15.yml'
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Accept Android SDK Licenses
+        shell: bash
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          fi
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Extract and build LocalCloudMobile-v1.5.zip
+        run: |
+          test -f "LocalCloudMobile-v1.5.zip"
+          rm -rf build-v15
+          mkdir -p build-v15
+          unzip -q -o "LocalCloudMobile-v1.5.zip" -d build-v15
+          grep -E 'versionCode|versionName' build-v15/app/build.gradle.kts
+          gradle -p build-v15 assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LocalCloudMobile-APK-v1.5
+          path: build-v15/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
