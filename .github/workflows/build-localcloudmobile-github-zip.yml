@@ -34,6 +34,29 @@ jobs:
           test -f "build-input/settings.gradle.kts"
           test -f "build-input/app/build.gradle.kts"
 
+      - name: Apply Kotlin Result type fix
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          source = Path("build-input/app/src/main/java/com/localcloud/mobile/sync/WifiSyncWorker.kt")
+          code = source.read_text(encoding="utf-8")
+          old = '''        var handshake = if (config.pcHostUrl.isNotBlank()) {
+              api.handshake(config.pcHostUrl, config.activeUserId)
+          } else {
+              Result.failure(IllegalStateException("Нет адреса ПК"))
+          }'''
+          new = '''        var handshake: kotlin.Result<HandshakeResponse> = if (config.pcHostUrl.isNotBlank()) {
+              api.handshake(config.pcHostUrl, config.activeUserId)
+          } else {
+              kotlin.runCatching { throw IllegalStateException("Нет адреса ПК") }
+          }'''
+          if old not in code:
+              raise SystemExit("Expected handshake block not found; refusing to modify an unexpected source file.")
+          source.write_text(code.replace(old, new, 1), encoding="utf-8")
+          print("Applied Kotlin Result type fix to WifiSyncWorker.kt")
+          PY
+
       - name: Build debug APK
         run: gradle -p build-input assembleDebug
 
