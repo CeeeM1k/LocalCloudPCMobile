@@ -2,6 +2,11 @@ name: Build Android APK from uploaded ZIP
 
 on:
   workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/build-uploaded-android-zip.yml'
+      - 'LocalCloudMobile-Android (2).zip'
 
 jobs:
   build-android:
