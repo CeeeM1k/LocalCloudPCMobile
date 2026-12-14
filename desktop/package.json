@@ -6,7 +6,7 @@
   "scripts": {
     "start": "electron .",
     "bundle:server": "esbuild ../server.ts --bundle --platform=node --format=cjs --outfile=server.cjs --external:vite",
-    "dist:win": "npm run bundle:server && electron-builder --win nsis portable"
+    "dist:win": "npm run bundle:server && electron-builder --win portable"
   },
   "build": {
     "appId": "com.localcloud.desktop",
@@ -16,6 +16,8 @@
     },
     "files": [
       "main.cjs",
+      "preload.cjs",
+      "tray.png",
       "server.cjs",
       "package.json"
     ],
@@ -23,21 +25,10 @@
       {
         "from": "../dist",
         "to": "dist"
-      },
-      {
-        "from": "../src/assets",
-        "to": "src/assets"
       }
     ],
     "win": {
-      "target": [
-        "nsis",
-        "portable"
-      ]
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "target": "portable"
     }
   },
   "dependencies": {

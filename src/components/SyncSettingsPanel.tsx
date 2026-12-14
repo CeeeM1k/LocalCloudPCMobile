@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Download,
@@ -22,9 +22,17 @@ import { downloadZipArchive, testPcHandshake } from '../lib/api';
 import { formatBytes, formatShortDate, pluralizeItems } from '../lib/format';
 import { QrCodeBlock } from './QrCodeBlock';
 import { WebAccessPanel } from './WebAccessPanel';
+import { AccountSettingsPanel } from './AccountSettingsPanel';
+import { DesktopBehaviorPanel } from './DesktopBehaviorPanel';
 
 interface SyncSettingsPanelProps {
   currentUser: UserProfile;
+  users: UserProfile[];
+  onUpdateUserProfile: (
+    userId: string,
+    patch: { name: string; syncFolderPath: string },
+  ) => Promise<void>;
+  onAddAccount: () => void;
   settings: WifiSyncSettings;
   stats: VaultStorageStats | null;
   network: VaultNetworkInfo | null;
@@ -34,7 +42,6 @@ interface SyncSettingsPanelProps {
   runningSyncTest: boolean;
   onUpdateUserFolder: (userId: string, syncFolderPath: string) => Promise<void>;
   onScanUserFolder: (userId: string) => Promise<void>;
-  onImportDirectoryFiles: (files: FileList, folderLabel: string) => Promise<void>;
   onScanNetwork: () => Promise<void>;
   onUpdateSettings: (patch: Partial<WifiSyncSettings>) => Promise<void>;
   onSyncNow: () => Promise<void>;
@@ -43,6 +50,9 @@ interface SyncSettingsPanelProps {
 
 export function SyncSettingsPanel({
   currentUser,
+  users,
+  onUpdateUserProfile,
+  onAddAccount,
   settings,
   stats,
   network,
@@ -52,7 +62,6 @@ export function SyncSettingsPanel({
   runningSyncTest,
   onUpdateUserFolder,
   onScanUserFolder,
-  onImportDirectoryFiles,
   onScanNetwork,
   onUpdateSettings,
   onSyncNow,
@@ -66,7 +75,6 @@ export function SyncSettingsPanel({
   const [handshakeStatus, setHandshakeStatus] = useState<string | null>(null);
   const [downloadingArchive, setDownloadingArchive] = useState<'win' | 'android' | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
-  const folderPickerRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setFolderDraft(currentUser.syncFolderPath);
@@ -84,25 +92,19 @@ export function SyncSettingsPanel({
   };
 
   const handlePickPcFolder = async () => {
-    const pickerApi = (
-      window as Window & {
-        showDirectoryPicker?: () => Promise<{ name: string }>;
-      }
-    ).showDirectoryPicker;
-
-    if (typeof pickerApi === 'function') {
-      try {
-        const handle = await pickerApi();
-        const chosenPath = `Выбрано с ПК: ${handle.name}`;
-        setFolderDraft(chosenPath);
-        await onUpdateUserFolder(currentUser.id, chosenPath);
-        folderPickerRef.current?.click();
-        return;
-      } catch {
-        // Пользователь закрыл диалог или браузер переключён на fallback
-      }
+    if (!window.localCloudDesktop) {
+      setDownloadError('Выбор папки доступен в настольном приложении LocalCloud.');
+      return;
     }
-    folderPickerRef.current?.click();
+    const chosenPath = await window.localCloudDesktop.pickDirectory();
+    if (!chosenPath) return;
+    setFolderDraft(chosenPath);
+    setSavingFolder(true);
+    try {
+      await onUpdateUserFolder(currentUser.id, chosenPath);
+    } finally {
+      setSavingFolder(false);
+    }
   };
 
   const handleRunScanFolder = async () => {
@@ -181,6 +183,13 @@ export function SyncSettingsPanel({
       </section>
 
       <WebAccessPanel />
+      <AccountSettingsPanel
+        users={users}
+        activeUserId={currentUser.id}
+        onSave={onUpdateUserProfile}
+        onAddAccount={onAddAccount}
+      />
+      <DesktopBehaviorPanel />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Персональная папка синхронизации пользователя */}
@@ -201,27 +210,8 @@ export function SyncSettingsPanel({
               type="text"
               value={folderDraft}
               onChange={(e) => setFolderDraft(e.target.value)}
-              placeholder="Например: D:\LocalCloud\Алексей"
+              placeholder="Путь к папке синхронизации"
               className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-xs font-mono min-h-[44px]"
-            />
-
-            <input
-              ref={folderPickerRef}
-              type="file"
-              multiple
-              webkitdirectory=""
-              className="hidden"
-              onChange={async (e) => {
-                const list = e.target.files;
-                if (list && list.length > 0) {
-                  const firstRel = (list[0] as File & { webkitRelativePath?: string }).webkitRelativePath || '';
-                  const rootName = firstRel.split('/')[0] || currentUser.name;
-                  setFolderDraft(rootName);
-                  await onUpdateUserFolder(currentUser.id, rootName);
-                  await onImportDirectoryFiles(list, rootName);
-                }
-                e.target.value = '';
-              }}
             />
 
             <div className="flex flex-wrap items-center gap-2">

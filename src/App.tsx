@@ -148,7 +148,6 @@ export default function App() {
   >([]);
   const [runningSyncTest, setRunningSyncTest] = useState(false);
 
-  const sidebarFolderInputRef = useRef<HTMLInputElement>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -267,13 +266,22 @@ export default function App() {
     setSubView(null);
     setSelectedUserId(created.user.id);
     await refreshVault(created.user.id);
-    showToast(`Создан профиль «${created.user.name}»`);
+    showToast(`Создан аккаунт «${created.user.name}»`);
   };
 
   const handleUpdateUserFolder = async (userId: string, syncFolderPath: string) => {
     await updateUser(userId, { syncFolderPath });
     await refreshVault(userId);
     showToast('Папка синхронизации сохранена');
+  };
+
+  const handleUpdateUserProfile = async (
+    userId: string,
+    patch: { name: string; syncFolderPath: string },
+  ) => {
+    await updateUser(userId, patch);
+    await refreshVault();
+    showToast('Аккаунт сохранён');
   };
 
   const handleScanUserFolder = async (userId: string) => {
@@ -293,11 +301,11 @@ export default function App() {
 
   const currentUser = snapshot?.currentUser ||
     snapshot?.users[0] || {
-      id: 'usr-1',
-      name: 'Алексей',
-      syncFolderPath: 'vault-data/sync-folders/alexey',
+      id: '',
+      name: '',
+      syncFolderPath: '',
       avatarColor: '#2563eb',
-      createdAt: new Date().toISOString(),
+      createdAt: '',
     };
 
   const handleRunLiveSyncTest = async () => {
@@ -433,20 +441,8 @@ export default function App() {
   };
 
   const handleSidebarPickFolder = async () => {
-    const pickerApi = (
-      window as Window & {
-        showDirectoryPicker?: () => Promise<{ name: string }>;
-      }
-    ).showDirectoryPicker;
-    if (typeof pickerApi === 'function') {
-      try {
-        const handle = await pickerApi();
-        await handleUpdateUserFolder(currentUser.id, `Папка ПК: ${handle.name}`);
-      } catch {
-        // Пользователь отменил
-      }
-    }
-    sidebarFolderInputRef.current?.click();
+    const selectedPath = await window.localCloudDesktop?.pickDirectory();
+    if (selectedPath) await handleUpdateUserFolder(currentUser.id, selectedPath);
   };
 
   const handleQuickSync = async () => {
@@ -724,25 +720,6 @@ export default function App() {
         }
       }}
     >
-      {/* Hidden input для быстрого выбора папки в сайдбаре */}
-      <input
-        ref={sidebarFolderInputRef}
-        type="file"
-        multiple
-        webkitdirectory=""
-        className="hidden"
-        onChange={async (e) => {
-          const list = e.target.files;
-          if (list && list.length > 0) {
-            const firstRel = (list[0] as File & { webkitRelativePath?: string }).webkitRelativePath || '';
-            const rootName = firstRel.split('/')[0] || currentUser.name;
-            await handleUpdateUserFolder(currentUser.id, rootName);
-            await handleUploadFiles(list, null, 'pc', rootName);
-          }
-          e.target.value = '';
-        }}
-      />
-
       {/* Верхняя панель приложения (Google Photos PC) */}
       <header className="sticky top-0 z-30 h-16 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 px-4 lg:px-6 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 shrink-0">
@@ -865,7 +842,7 @@ export default function App() {
                     className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40"
                   >
                     <UserPlus className="w-4 h-4" />
-                    <span>Добавить пользователя</span>
+                    <span>Добавить аккаунт</span>
                   </button>
                   <button
                     type="button"
@@ -995,7 +972,7 @@ export default function App() {
                 }`}
               >
                 <Wifi className="w-4 h-4" />
-                <span className="flex-1 text-left">Сеть и папка ПК</span>
+                <span className="flex-1 text-left">Настройки</span>
                 {pendingCount > 0 && (
                   <span className="text-xs font-mono text-amber-600">{pendingCount}</span>
                 )}
@@ -1404,6 +1381,12 @@ export default function App() {
             syncSettings && (
               <SyncSettingsPanel
                 currentUser={currentUser}
+                users={users}
+                onUpdateUserProfile={handleUpdateUserProfile}
+                onAddAccount={() => {
+                  setNewUserModalOpen(true);
+                  setUserMenuOpen(false);
+                }}
                 settings={syncSettings}
                 stats={stats}
                 network={snapshot?.network || null}
@@ -1413,9 +1396,6 @@ export default function App() {
                 runningSyncTest={runningSyncTest}
                 onUpdateUserFolder={handleUpdateUserFolder}
                 onScanUserFolder={handleScanUserFolder}
-                onImportDirectoryFiles={(list, folderLabel) =>
-                  handleUploadFiles(list, null, 'pc', folderLabel)
-                }
                 onScanNetwork={handleScanNetwork}
                 onUpdateSettings={async (patch: Partial<WifiSyncSettings>) => {
                   await updateSyncSettings(patch);
@@ -1491,7 +1471,7 @@ export default function App() {
             className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 shadow-2xl"
           >
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold">Новый пользователь</h2>
+              <h2 className="text-base font-semibold">Новый аккаунт</h2>
               <button
                 type="button"
                 onClick={() => setNewUserModalOpen(false)}
@@ -1502,7 +1482,7 @@ export default function App() {
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-                Имя пользователя
+                Имя аккаунта
               </label>
               <input
                 type="text"
@@ -1518,13 +1498,26 @@ export default function App() {
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
                 Папка для синхронизации на ПК (необязательно)
               </label>
-              <input
-                type="text"
-                placeholder="D:\LocalCloud\Дмитрий"
-                value={newUserFolder}
-                onChange={(e) => setNewUserFolder(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-xs font-mono min-h-[44px]"
-              />
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  placeholder="Папка будет создана автоматически"
+                  value={newUserFolder}
+                  onChange={(e) => setNewUserFolder(e.target.value)}
+                  className="min-w-0 flex-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-xs font-mono min-h-[44px]"
+                />
+                <button
+                  type="button"
+                  title="Выбрать папку"
+                  onClick={async () => {
+                    const selectedPath = await window.localCloudDesktop?.pickDirectory();
+                    if (selectedPath) setNewUserFolder(selectedPath);
+                  }}
+                  className="shrink-0 rounded-xl border border-slate-200 dark:border-slate-700 px-3 min-h-[44px]"
+                >
+                  <FolderOpen className="w-4 h-4" />
+                </button>
+              </div>
             </div>
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
@@ -1538,7 +1531,7 @@ export default function App() {
                 type="submit"
                 className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium min-h-[40px]"
               >
-                Создать и переключиться
+                Создать и открыть
               </button>
             </div>
           </form>

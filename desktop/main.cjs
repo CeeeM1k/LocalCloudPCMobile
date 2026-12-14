@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Tray, shell } = require('electron');
+const { app, BrowserWindow, Menu, Tray, shell, ipcMain, dialog, nativeImage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -10,6 +10,28 @@ let mainWindow = null;
 let serverProc = null;
 let bonjour = null;
 let tray = null;
+let preferences = { minimizeToTray: true, launchAtStartup: false };
+
+function preferencesPath() {
+  return path.join(app.getPath('userData'), 'desktop-settings.json');
+}
+
+function loadPreferences() {
+  try {
+    preferences = { ...preferences, ...JSON.parse(fs.readFileSync(preferencesPath(), 'utf8')) };
+  } catch {
+    // First launch uses safe defaults.
+  }
+  preferences.launchAtStartup = app.getLoginItemSettings().openAtLogin;
+  if (preferences.launchAtStartup) {
+    app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'] });
+  }
+}
+
+function savePreferences() {
+  fs.mkdirSync(path.dirname(preferencesPath()), { recursive: true });
+  fs.writeFileSync(preferencesPath(), JSON.stringify(preferences, null, 2));
+}
 
 function getVaultDataDir() {
   const dir = path.join(app.getPath('userData'), 'vault-data');
@@ -80,35 +102,69 @@ function waitForServer(retries = 80) {
   });
 }
 
-function createWindow() {
+function createWindow({ show = true } = {}) {
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 820,
     minWidth: 960,
     minHeight: 640,
     title: 'LocalCloud PC Sync Host',
+    show,
+    autoHideMenuBar: true,
     webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false,
       contextIsolation: true,
     },
   });
+  mainWindow.setMenu(null);
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
   mainWindow.on('close', (e) => {
-    if (!app.isQuitting) {
+    if (!app.isQuitting && preferences.minimizeToTray && tray) {
       e.preventDefault();
       mainWindow.hide();
+    } else if (!app.isQuitting) {
+      app.isQuitting = true;
+      app.quit();
     }
   });
 }
 
 app.whenReady().then(async () => {
+  Menu.setApplicationMenu(null);
+  loadPreferences();
+  ipcMain.handle('localcloud:get-preferences', () => ({ ...preferences }));
+  ipcMain.handle('localcloud:set-preferences', (_event, patch) => {
+    if (typeof patch?.minimizeToTray === 'boolean') {
+      preferences.minimizeToTray = patch.minimizeToTray;
+    }
+    if (typeof patch?.launchAtStartup === 'boolean') {
+      preferences.launchAtStartup = patch.launchAtStartup;
+      app.setLoginItemSettings({
+        openAtLogin: preferences.launchAtStartup,
+        args: preferences.launchAtStartup ? ['--hidden'] : [],
+      });
+    }
+    savePreferences();
+    return { ...preferences };
+  });
+  ipcMain.handle('localcloud:pick-directory', async () => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      properties: ['openDirectory', 'createDirectory'],
+      title: 'Выберите папку синхронизации',
+    });
+    return result.canceled ? null : result.filePaths[0];
+  });
+
   startLocalServer();
-  createWindow();
+  const startHidden = process.argv.includes('--hidden');
+  if (!startHidden) createWindow();
 
   const ready = await waitForServer();
-  if (ready) {
+  if (ready && mainWindow) {
     mainWindow.loadURL(`http://127.0.0.1:${PORT}`);
-  } else {
+  } else if (!ready && mainWindow) {
     const message = encodeURIComponent(
       '<html><body style="font-family:sans-serif;padding:32px">' +
         '<h2>LocalCloud не запустился</h2>' +
@@ -120,11 +176,11 @@ app.whenReady().then(async () => {
   }
 
   const contextMenu = Menu.buildFromTemplate([
-    { label: 'Open LocalCloud', click: () => mainWindow?.show() },
-    { label: 'Open Vault Folder', click: () => shell.openPath(getVaultDataDir()) },
+    { label: 'Открыть LocalCloud', click: () => mainWindow?.show() },
+    { label: 'Открыть папку хранилища', click: () => shell.openPath(getVaultDataDir()) },
     { type: 'separator' },
     {
-      label: 'Quit',
+      label: 'Выход',
       click: () => {
         app.isQuitting = true;
         app.quit();
@@ -133,11 +189,31 @@ app.whenReady().then(async () => {
   ]);
 
   try {
-    tray = new Tray(path.join(__dirname, 'tray.png'));
+    const iconPath = path.join(__dirname, 'tray.png');
+    const icon = fs.existsSync(iconPath)
+      ? iconPath
+      : nativeImage.createFromDataURL(
+          'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"%3E%3Crect width="32" height="32" rx="8" fill="%232563eb"/%3E%3Cpath d="M8 19a5 5 0 0 1 5-5 7 7 0 0 1 13 2 4 4 0 0 1-1 8H12a4 4 0 0 1-4-5" fill="white"/%3E%3C/svg%3E',
+        );
+    tray = new Tray(icon);
     tray.setToolTip('LocalCloud Wi-Fi Sync Host');
     tray.setContextMenu(contextMenu);
+    tray.on('double-click', () => {
+      if (!mainWindow) createWindow();
+      mainWindow.show();
+    });
   } catch {
     // Tray icon optional when running unpacked
+  }
+  if (startHidden && !mainWindow) {
+    createWindow({ show: false });
+    if (ready) mainWindow.loadURL(`http://127.0.0.1:${PORT}`);
+    else {
+      mainWindow.loadURL(
+        'data:text/html;charset=utf-8,' +
+          encodeURIComponent('<html><body style="font-family:sans-serif;padding:32px"><h2>LocalCloud не запустился</h2><p>Сервер не ответил на локальном порту 3000.</p></body></html>'),
+      );
+    }
   }
 });
 

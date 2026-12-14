@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 const BASE_URL = process.env.TEST_BASE_URL || 'http://127.0.0.1:3000';
 
 test('LocalCloud Multi-User Sync, Folder Switching & Network Discovery', async (t) => {
   let uploadedFileId = null;
-  let originalMariaFolder = null;
+  let user2Id = null;
+  let originalUser2Folder = null;
+  let customUser2Folder = null;
+  let authProbeFileId = null;
 
   await t.test('1. Handshake identifies localcloud Wi-Fi sync v2 & mDNS service', async () => {
     const res = await fetch(`${BASE_URL}/api/sync/handshake`);
@@ -18,47 +24,43 @@ test('LocalCloud Multi-User Sync, Folder Switching & Network Discovery', async (
   });
 
   await t.test('2. Switching users isolates galleries and per-user sync folders', async () => {
-    const [res1, res2] = await Promise.all([
-      fetch(`${BASE_URL}/api/vault?userId=usr-1`),
-      fetch(`${BASE_URL}/api/vault?userId=usr-2`),
-    ]);
+    const res1 = await fetch(`${BASE_URL}/api/vault?userId=usr-1`);
     assert.equal(res1.status, 200);
-    assert.equal(res2.status, 200);
-
     const vault1 = await res1.json();
-    const vault2 = await res2.json();
-
+    assert.equal(vault1.users.length, 1, 'fresh vault starts with one real account');
+    assert.equal(vault1.files.length, 0, 'fresh vault contains no demo media');
     assert.equal(vault1.activeUserId, 'usr-1');
-    assert.equal(vault2.activeUserId, 'usr-2');
-    assert.notEqual(vault1.currentUser.syncFolderPath, vault2.currentUser.syncFolderPath);
+    const createRes = await fetch(`${BASE_URL}/api/users`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Test Account' }),
+    });
+    assert.equal(createRes.status, 201);
+    const created = await createRes.json();
+    user2Id = created.user.id;
+    originalUser2Folder = created.user.syncFolderPath;
+    assert.notEqual(vault1.currentUser.syncFolderPath, originalUser2Folder);
 
-    const ids1 = new Set(vault1.files.map((f) => f.id));
-    const ids2 = new Set(vault2.files.map((f) => f.id));
-    assert.ok(ids1.size > 0, 'User 1 should have gallery items');
-    assert.ok(ids2.size > 0, 'User 2 should have gallery items');
-    for (const id of ids2) {
-      assert.equal(ids1.has(id), false, 'Gallery files must be isolated per user');
-    }
-
-    originalMariaFolder = vault2.currentUser.syncFolderPath;
-    const customFolder = `${originalMariaFolder}-custom`;
-    const patchRes = await fetch(`${BASE_URL}/api/users/usr-2`, {
+    const customFolder = path.join(os.tmpdir(), `localcloud-user-${Date.now()}`);
+    customUser2Folder = customFolder;
+    const patchRes = await fetch(`${BASE_URL}/api/users/${user2Id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ syncFolderPath: customFolder }),
+      body: JSON.stringify({ name: 'Renamed Test Account', syncFolderPath: customFolder }),
     });
     assert.equal(patchRes.status, 200);
     const patched = await patchRes.json();
+    assert.equal(patched.user.name, 'Renamed Test Account');
     assert.equal(patched.user.syncFolderPath, customFolder);
 
     const switchRes = await fetch(`${BASE_URL}/api/users/switch`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId: 'usr-2' }),
+      body: JSON.stringify({ userId: user2Id }),
     });
     assert.equal(switchRes.status, 200);
     const switched = await switchRes.json();
-    assert.equal(switched.activeUserId, 'usr-2');
+    assert.equal(switched.activeUserId, user2Id);
   });
 
   await t.test('3. Mobile uploads photo to User 2 vault with SHA-256 deduplication & isolation', async () => {
@@ -68,7 +70,7 @@ test('LocalCloud Multi-User Sync, Folder Switching & Network Discovery', async (
     const res = await fetch(`${BASE_URL}/api/files/upload`, {
       method: 'POST',
       headers: {
-        'X-User-Id': 'usr-2',
+        'X-User-Id': user2Id,
         'X-File-Name': encodeURIComponent('sync-e2e-probe.jpg'),
         'X-Mime-Type': 'image/jpeg',
         'X-Device-Folder': 'DCIM/Camera',
@@ -79,7 +81,7 @@ test('LocalCloud Multi-User Sync, Folder Switching & Network Discovery', async (
     assert.equal(res.status, 201);
     const body = await res.json();
     assert.ok(body.file?.id);
-    assert.equal(body.file.ownerId, 'usr-2');
+    assert.equal(body.file.ownerId, user2Id);
     assert.equal(body.file.sha256, expectedSha);
     assert.equal(body.file.syncState, 'synced');
     uploadedFileId = body.file.id;
@@ -88,7 +90,7 @@ test('LocalCloud Multi-User Sync, Folder Switching & Network Discovery', async (
     const dupRes = await fetch(`${BASE_URL}/api/files/upload`, {
       method: 'POST',
       headers: {
-        'X-User-Id': 'usr-2',
+        'X-User-Id': user2Id,
         'X-File-Name': encodeURIComponent('sync-e2e-probe.jpg'),
         'X-Mime-Type': 'image/jpeg',
         'X-Device-Folder': 'DCIM/Camera',
@@ -103,7 +105,7 @@ test('LocalCloud Multi-User Sync, Folder Switching & Network Discovery', async (
 
     // Must appear in User 2 manifest, NOT User 1 manifest
     const [m2Res, m1Res] = await Promise.all([
-      fetch(`${BASE_URL}/api/sync/manifest?userId=usr-2`),
+      fetch(`${BASE_URL}/api/sync/manifest?userId=${user2Id}`),
       fetch(`${BASE_URL}/api/sync/manifest?userId=usr-1`),
     ]);
     const m2 = await m2Res.json();
@@ -122,7 +124,7 @@ test('LocalCloud Multi-User Sync, Folder Switching & Network Discovery', async (
     const pingRes = await fetch(`${BASE_URL}/api/pair/ping`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId: 'usr-2', deviceName: 'Pixel-Test-Phone' }),
+      body: JSON.stringify({ userId: user2Id, deviceName: 'Pixel-Test-Phone' }),
     });
     assert.equal(pingRes.status, 200);
     const pingData = await pingRes.json();
@@ -164,13 +166,13 @@ test('LocalCloud Multi-User Sync, Folder Switching & Network Discovery', async (
     const fileId = (await upRes.json()).file.id;
 
     const [crossContent, crossPatch, crossDelete] = await Promise.all([
-      fetch(`${BASE_URL}/api/files/${fileId}/content?userId=usr-2`),
-      fetch(`${BASE_URL}/api/files/${fileId}?userId=usr-2`, {
+      fetch(`${BASE_URL}/api/files/${fileId}/content?userId=${user2Id}`),
+      fetch(`${BASE_URL}/api/files/${fileId}?userId=${user2Id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: 'stolen.jpg' }),
       }),
-      fetch(`${BASE_URL}/api/files/${fileId}?userId=usr-2`, { method: 'DELETE' }),
+      fetch(`${BASE_URL}/api/files/${fileId}?userId=${user2Id}`, { method: 'DELETE' }),
     ]);
     assert.equal(crossContent.status, 404, 'content must not leak across users');
     assert.equal(crossPatch.status, 404, 'metadata must not be editable across users');
@@ -307,9 +309,18 @@ test('LocalCloud Multi-User Sync, Folder Switching & Network Discovery', async (
       return fetch(`${BASE_URL}${path}`, { ...init, headers });
     };
 
-    const hostVault = await (await fetch(`${BASE_URL}/api/vault?userId=usr-1`)).json();
-    const privateFileId = hostVault.files[0]?.id;
-    assert.ok(privateFileId, 'host gallery must have at least one file');
+    const authUpload = await fetch(`${BASE_URL}/api/files/upload`, {
+      method: 'POST',
+      headers: {
+        'X-User-Id': 'usr-1',
+        'X-File-Name': encodeURIComponent('auth-probe.txt'),
+        'X-Mime-Type': 'text/plain',
+      },
+      body: Buffer.from('web auth test'),
+    });
+    assert.equal(authUpload.status, 201);
+    authProbeFileId = (await authUpload.json()).file.id;
+    const privateFileId = authProbeFileId;
 
     // Without a password configured, LAN browsing is closed (not silently public).
     const anonVault = await remote('/api/vault?userId=usr-1');
@@ -365,7 +376,7 @@ test('LocalCloud Multi-User Sync, Folder Switching & Network Discovery', async (
     const remoteSwitch = await remote('/api/users/switch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookie },
-      body: JSON.stringify({ userId: 'usr-2' }),
+      body: JSON.stringify({ userId: user2Id }),
     });
     assert.equal(remoteSwitch.status, 403);
 
@@ -385,12 +396,22 @@ test('LocalCloud Multi-User Sync, Folder Switching & Network Discovery', async (
       });
       assert.equal(delRes.status, 200);
     }
-    if (originalMariaFolder) {
-      await fetch(`${BASE_URL}/api/users/usr-2`, {
+    if (authProbeFileId) {
+      const delRes = await fetch(`${BASE_URL}/api/files/${authProbeFileId}?permanent=true`, {
+        method: 'DELETE',
+        headers: { 'X-User-Id': 'usr-1' },
+      });
+      assert.equal(delRes.status, 200);
+    }
+    if (originalUser2Folder) {
+      await fetch(`${BASE_URL}/api/users/${user2Id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ syncFolderPath: originalMariaFolder }),
+        body: JSON.stringify({ syncFolderPath: originalUser2Folder }),
       });
+    }
+    if (customUser2Folder) {
+      await fs.rm(customUser2Folder, { recursive: true, force: true });
     }
     await fetch(`${BASE_URL}/api/users/switch`, {
       method: 'POST',

@@ -214,12 +214,12 @@ function defaultSyncSettings(): WifiSyncSettings {
   const lan = getNetworkInfo();
   return {
     enabled: true,
-    pcHostUrl: lan.lanUrls[0] || lan.appUrl || `http://192.168.1.42:${PORT}`,
+    pcHostUrl: lan.lanUrls[0] || lan.appUrl || `http://127.0.0.1:${PORT}`,
     pcDeviceName: `${os.hostname()} (localcloud)`,
-    pairingCode: '482910',
+    pairingCode: String(crypto.randomInt(100000, 1000000)),
     discoveryMdns: true,
     wifiOnly: true,
-    allowedSsids: ['Home-WiFi-5G'],
+    allowedSsids: [],
     chargingOnly: false,
     minBatteryPercent: 20,
     uploadQuality: 'original',
@@ -231,7 +231,7 @@ function defaultSyncSettings(): WifiSyncSettings {
       { path: 'Movies/ScreenRecordings', label: 'Screen Recordings', enabled: false },
       { path: 'Download', label: 'Downloads', enabled: false },
     ],
-    lastSyncAt: new Date().toISOString(),
+    lastSyncAt: null,
   };
 }
 
@@ -239,106 +239,32 @@ function defaultSyncFolderForUser(slug: string): string {
   return path.join(SYNC_FOLDERS_ROOT, slug);
 }
 
-function defaultUsers(): UserProfile[] {
-  const now = new Date().toISOString();
-  return [
-    {
-      id: 'usr-1',
-      name: 'Алексей',
-      syncFolderPath: defaultSyncFolderForUser('alexey'),
-      avatarColor: '#2563eb',
-      createdAt: now,
-    },
-    {
-      id: 'usr-2',
-      name: 'Мария',
-      syncFolderPath: defaultSyncFolderForUser('maria'),
-      avatarColor: '#059669',
-      createdAt: now,
-    },
-  ];
+function createDefaultUser(): UserProfile {
+  const name = os.userInfo().username || 'Пользователь';
+  const slug = name.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '-') || 'user';
+  return {
+    id: 'usr-1',
+    name,
+    syncFolderPath: defaultSyncFolderForUser(slug),
+    avatarColor: '#2563eb',
+    createdAt: new Date().toISOString(),
+  };
 }
 
-function seedSecondaryUserMedia(db: VaultDatabase, userId: string): void {
-  const now = Date.now();
-  const mariaFolder: StoredFolder = {
-    id: `fld-${userId}-cam`,
-    ownerId: userId,
-    name: 'Камера телефона',
-    parentId: null,
-    createdAt: new Date(now - 86400000 * 3).toISOString(),
+function seedInitialVault(): VaultDatabase {
+  const user = createDefaultUser();
+  return {
+    schemaVersion: 4,
+    users: [user],
+    activeUserId: user.id,
+    folders: [],
+    albums: [],
+    files: [],
+    syncSettings: defaultSyncSettings(),
+    syncLogs: [],
+    lockedPinHash: null,
+    webPasswordHash: null,
   };
-  const mariaAlbum: StoredAlbum = {
-    id: `alb-${userId}-city`,
-    ownerId: userId,
-    name: 'Город и кофе',
-    coverFileId: null,
-    createdAt: new Date(now - 86400000 * 2).toISOString(),
-  };
-  db.folders.push(mariaFolder);
-  db.albums.push(mariaAlbum);
-
-  const mariaSeeds = [
-    {
-      src: 'vault_sample_cafe_1796731650096.jpg',
-      name: 'Мария_кофе_утром.jpg',
-      offsetMs: 3600000 * 3,
-      starred: true,
-      cameraMeta: 'Samsung S24 · f/1.8 · 1/120s',
-    },
-    {
-      src: 'vault_sample_nightstreet_1796731652386.jpg',
-      name: 'Мария_вечерний_город.jpg',
-      offsetMs: 86400000 + 3600000 * 2,
-      starred: false,
-      cameraMeta: 'Samsung S24 · Ночной режим',
-    },
-  ];
-
-  const userProfile = db.users.find((u) => u.id === userId);
-  for (const item of mariaSeeds) {
-    const sourcePath = path.resolve(APP_ROOT, 'src', 'assets', 'images', item.src);
-    if (!fs.existsSync(sourcePath)) continue;
-    const id = `fil-${crypto.randomUUID().slice(0, 8)}`;
-    const diskName = `${id}.jpg`;
-    const buf = fs.readFileSync(sourcePath);
-    fs.writeFileSync(path.join(FILES_DIR, diskName), buf);
-    if (userProfile) mirrorFileToUserSyncFolder(userProfile, item.name, buf);
-    const ts = new Date(now - item.offsetMs).toISOString();
-    db.files.push({
-      id,
-      ownerId: userId,
-      name: item.name,
-      folderId: mariaFolder.id,
-      albumIds: [mariaAlbum.id],
-      deviceFolder: 'DCIM/Camera',
-      mimeType: 'image/jpeg',
-      size: buf.length,
-      sha256: sha256Buffer(buf),
-      diskName,
-      takenAt: ts,
-      createdAt: ts,
-      updatedAt: ts,
-      starred: item.starred,
-      trashed: false,
-      locked: false,
-      syncState: 'synced',
-      cameraMeta: item.cameraMeta,
-      shareToken: null,
-      sharePinHash: null,
-    });
-    if (!mariaAlbum.coverFileId) mariaAlbum.coverFileId = id;
-    db.syncLogs.unshift({
-      id: `log-${crypto.randomUUID().slice(0, 8)}`,
-      ownerId: userId,
-      fileId: id,
-      fileName: item.name,
-      direction: 'mobile_to_pc',
-      status: 'synced',
-      bytes: buf.length,
-      timestamp: ts,
-    });
-  }
 }
 
 function readDb(): VaultDatabase {
@@ -351,35 +277,108 @@ function readDb(): VaultDatabase {
     return seeded;
   }
   try {
-    const raw = fs.readFileSync(INDEX_PATH, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<VaultDatabase>;
-    if (!parsed.schemaVersion || parsed.schemaVersion < 2) {
-      const seeded = seedInitialVault();
-      writeDb(seeded);
-      return seeded;
-    }
-    if (parsed.schemaVersion === 2 || !Array.isArray(parsed.users) || parsed.users.length === 0) {
-      const users = defaultUsers();
+    const parsed = JSON.parse(fs.readFileSync(INDEX_PATH, 'utf8')) as Partial<VaultDatabase>;
+    if (!Array.isArray(parsed.users) || parsed.users.length === 0) {
+      const user = createDefaultUser();
       const migrated: VaultDatabase = {
-        schemaVersion: 3,
-        users,
-        activeUserId: users[0].id,
-        folders: (parsed.folders || []).map((f) => ({ ...f, ownerId: f.ownerId || 'usr-1' })),
-        albums: (parsed.albums || []).map((a) => ({ ...a, ownerId: a.ownerId || 'usr-1' })),
-        files: (parsed.files || []).map((f) => ({ ...f, ownerId: f.ownerId || 'usr-1' })),
+        schemaVersion: 4,
+        users: [user],
+        activeUserId: user.id,
+        folders: (parsed.folders || []).map((f) => ({ ...f, ownerId: user.id })),
+        albums: (parsed.albums || []).map((a) => ({ ...a, ownerId: user.id })),
+        files: (parsed.files || []).map((f) => ({ ...f, ownerId: user.id })),
         syncSettings: parsed.syncSettings || defaultSyncSettings(),
-        syncLogs: (parsed.syncLogs || []).map((l) => ({ ...l, ownerId: l.ownerId || 'usr-1' })),
+        syncLogs: (parsed.syncLogs || []).map((l) => ({ ...l, ownerId: user.id })),
         lockedPinHash: parsed.lockedPinHash ?? null,
         webPasswordHash: parsed.webPasswordHash ?? null,
       };
-      if (!migrated.files.some((f) => f.ownerId === 'usr-2')) {
-        seedSecondaryUserMedia(migrated, 'usr-2');
-      }
       writeDb(migrated);
       return migrated;
     }
-    return parsed as VaultDatabase;
-  } catch {
+
+    const db = parsed as VaultDatabase;
+    const oldVersion = db.schemaVersion;
+    db.schemaVersion = 4;
+    db.activeUserId = db.users.some((u) => u.id === db.activeUserId)
+      ? db.activeUserId
+      : db.users[0].id;
+    db.folders ||= [];
+    db.albums ||= [];
+    db.files ||= [];
+    db.syncSettings ||= defaultSyncSettings();
+    db.syncLogs ||= [];
+    db.lockedPinHash ??= null;
+    db.webPasswordHash ??= null;
+    for (const user of db.users) {
+      if (!user.syncFolderPath) user.syncFolderPath = defaultSyncFolderForUser(user.id);
+    }
+
+    // Older releases created two fictional demo profiles and pre-filled demo media.
+    // Collapse those profiles into the real PC account without losing user uploads.
+    const legacyDemoPair =
+      oldVersion < 4 &&
+      db.users.length === 2 &&
+      db.users.some((u) => u.id === 'usr-1' && u.name === 'Алексей') &&
+      db.users.some((u) => u.id === 'usr-2' && u.name === 'Мария');
+    if (legacyDemoPair) {
+      const owner = db.users.find((u) => u.id === 'usr-1')!;
+      const demoIds = new Set([
+        'fld-camera',
+        'fld-docs',
+        'fld-notes',
+        'fld-usr-2-cam',
+        'alb-travel',
+        'alb-studio',
+        'alb-usr-2-city',
+      ]);
+      const demoFileNames = new Set([
+        'Мария_кофе_утром.jpg',
+        'Мария_вечерний_город.jpg',
+        'IMG_20261208_061500.jpg',
+        'IMG_20261207_141205.jpg',
+        'IMG_20261204_173922.jpg',
+        'IMG_20261204_092014.jpg',
+      ]);
+      const removedIds = new Set<string>();
+      db.files = db.files.filter((file) => {
+        if (!demoFileNames.has(file.name)) {
+          if (file.ownerId === 'usr-2') file.ownerId = owner.id;
+          if (file.folderId && demoIds.has(file.folderId)) file.folderId = null;
+          file.albumIds = file.albumIds.filter((id) => !demoIds.has(id));
+          return true;
+        }
+        removedIds.add(file.id);
+        try {
+          fs.rmSync(fileDiskPath(file), { force: true });
+        } catch {
+          // A missing demo payload is already absent.
+        }
+        return false;
+      });
+      db.folders = db.folders
+        .filter((folder) => !demoIds.has(folder.id))
+        .map((folder) => ({ ...folder, ownerId: owner.id }));
+      db.albums = db.albums
+        .filter((album) => !demoIds.has(album.id))
+        .map((album) => ({
+          ...album,
+          ownerId: owner.id,
+          coverFileId: removedIds.has(album.coverFileId || '') ? null : album.coverFileId,
+        }));
+      db.syncLogs = db.syncLogs
+        .filter((entry) => !removedIds.has(entry.fileId))
+        .map((entry) => ({ ...entry, ownerId: owner.id }));
+      const accountName = os.userInfo().username || 'Пользователь';
+      const slug = accountName.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '-') || 'user';
+      owner.name = accountName;
+      owner.syncFolderPath = defaultSyncFolderForUser(slug);
+      db.users = [owner];
+      db.activeUserId = owner.id;
+    }
+    if (oldVersion !== 4) writeDb(db);
+    return db;
+  } catch (error) {
+    console.error('Vault database could not be read; creating an empty vault.', error);
     const seeded = seedInitialVault();
     writeDb(seeded);
     return seeded;
@@ -392,175 +391,6 @@ function writeDb(db: VaultDatabase): void {
   fs.writeFileSync(tempPath, JSON.stringify(db, null, 2), 'utf8');
   fs.renameSync(tempPath, INDEX_PATH);
   broadcastSyncEvent('vault_updated');
-}
-
-function seedInitialVault(): VaultDatabase {
-  const now = Date.now();
-  const users = defaultUsers();
-  const primaryUser = users[0];
-
-  const folderCamera: StoredFolder = {
-    id: 'fld-camera',
-    ownerId: primaryUser.id,
-    name: 'Камера',
-    parentId: null,
-    createdAt: new Date(now - 86400000 * 14).toISOString(),
-  };
-  const folderDocs: StoredFolder = {
-    id: 'fld-docs',
-    ownerId: primaryUser.id,
-    name: 'Документы',
-    parentId: null,
-    createdAt: new Date(now - 86400000 * 10).toISOString(),
-  };
-  const folderNotes: StoredFolder = {
-    id: 'fld-notes',
-    ownerId: primaryUser.id,
-    name: 'Заметки',
-    parentId: null,
-    createdAt: new Date(now - 86400000 * 7).toISOString(),
-  };
-
-  const albumTravel: StoredAlbum = {
-    id: 'alb-travel',
-    ownerId: primaryUser.id,
-    name: 'Путешествия и горы',
-    coverFileId: null,
-    createdAt: new Date(now - 86400000 * 6).toISOString(),
-  };
-  const albumStudio: StoredAlbum = {
-    id: 'alb-studio',
-    ownerId: primaryUser.id,
-    name: 'Архитектура и детали',
-    coverFileId: null,
-    createdAt: new Date(now - 86400000 * 4).toISOString(),
-  };
-
-  const files: StoredFile[] = [];
-  const syncLogs: SyncLogEntry[] = [];
-
-  const starterImages: Array<{
-    src: string;
-    name: string;
-    offsetMs: number;
-    starred: boolean;
-    albumIds: string[];
-    deviceFolder: string;
-    syncState: SyncState;
-    cameraMeta: string;
-  }> = [
-    {
-      src: 'vault_sample_mountain_1796731440560.jpg',
-      name: 'IMG_20261208_061500.jpg',
-      offsetMs: 3600000 * 5,
-      starred: true,
-      albumIds: [albumTravel.id],
-      deviceFolder: 'DCIM/Camera',
-      syncState: 'synced',
-      cameraMeta: 'Pixel 8 Pro · f/1.7 · 1/1200s · ISO 50',
-    },
-    {
-      src: 'vault_sample_architecture_1796731442476.jpg',
-      name: 'IMG_20261207_141205.jpg',
-      offsetMs: 86400000 + 3600000 * 10,
-      starred: false,
-      albumIds: [albumStudio.id],
-      deviceFolder: 'DCIM/Camera',
-      syncState: 'pending',
-      cameraMeta: 'Pixel 8 Pro · 24mm · f/1.7 · ISO 100',
-    },
-    {
-      src: 'vault_sample_coastal_1796731442997.jpg',
-      name: 'IMG_20261204_173922.jpg',
-      offsetMs: 86400000 * 4,
-      starred: true,
-      albumIds: [albumTravel.id],
-      deviceFolder: 'DCIM/Camera',
-      syncState: 'synced',
-      cameraMeta: 'Pixel 8 Pro · 50mm · f/2.8 · ISO 200',
-    },
-    {
-      src: 'vault_sample_botanical_1796731442565.jpg',
-      name: 'IMG_20261204_092014.jpg',
-      offsetMs: 86400000 * 4 + 3600000 * 6,
-      starred: false,
-      albumIds: [albumStudio.id],
-      deviceFolder: 'Pictures/Screenshots',
-      syncState: 'synced',
-      cameraMeta: 'Pixel 8 Pro · Макро · f/2.2 · ISO 125',
-    },
-  ];
-
-  for (const item of starterImages) {
-    const sourcePath = path.resolve(APP_ROOT, 'src', 'assets', 'images', item.src);
-    if (fs.existsSync(sourcePath)) {
-      const id = `fil-${crypto.randomUUID().slice(0, 8)}`;
-      const diskName = `${id}.jpg`;
-      const destPath = path.join(FILES_DIR, diskName);
-      const buf = fs.readFileSync(sourcePath);
-      fs.writeFileSync(destPath, buf);
-      mirrorFileToUserSyncFolder(primaryUser, item.name, buf);
-      const ts = new Date(now - item.offsetMs).toISOString();
-      files.push({
-        id,
-        ownerId: primaryUser.id,
-        name: item.name,
-        folderId: folderCamera.id,
-        albumIds: item.albumIds,
-        deviceFolder: item.deviceFolder,
-        mimeType: 'image/jpeg',
-        size: buf.length,
-        sha256: sha256Buffer(buf),
-        diskName,
-        takenAt: ts,
-        createdAt: ts,
-        updatedAt: ts,
-        starred: item.starred,
-        trashed: false,
-        locked: false,
-        syncState: item.syncState,
-        cameraMeta: item.cameraMeta,
-        shareToken: null,
-        sharePinHash: null,
-      });
-
-      if (item.albumIds.includes(albumTravel.id) && !albumTravel.coverFileId) {
-        albumTravel.coverFileId = id;
-      }
-      if (item.albumIds.includes(albumStudio.id) && !albumStudio.coverFileId) {
-        albumStudio.coverFileId = id;
-      }
-
-      if (item.syncState === 'synced') {
-        syncLogs.push({
-          id: `log-${crypto.randomUUID().slice(0, 8)}`,
-          ownerId: primaryUser.id,
-          fileId: id,
-          fileName: item.name,
-          direction: 'mobile_to_pc',
-          status: 'synced',
-          bytes: buf.length,
-          timestamp: ts,
-        });
-      }
-    }
-  }
-
-  const db: VaultDatabase = {
-    schemaVersion: 3,
-    users,
-    activeUserId: primaryUser.id,
-    folders: [folderCamera, folderDocs, folderNotes],
-    albums: [albumTravel, albumStudio],
-    files,
-    syncSettings: defaultSyncSettings(),
-    syncLogs: syncLogs.slice(0, 30),
-    lockedPinHash: null,
-    webPasswordHash: null,
-  };
-
-  seedSecondaryUserMedia(db, users[1].id);
-  return db;
 }
 
 function getNetworkInfo() {
@@ -576,7 +406,6 @@ function getNetworkInfo() {
   }
   const appUrl =
     process.env.APP_URL && process.env.APP_URL !== 'MY_APP_URL' ? process.env.APP_URL : null;
-
   return {
     appUrl,
     lanUrls,
@@ -619,7 +448,7 @@ function resolveUserId(db: VaultDatabase, req: Request): string {
   if (db.activeUserId && db.users.some((u) => u.id === db.activeUserId)) {
     return db.activeUserId;
   }
-  return db.users[0]?.id || 'usr-1';
+  return db.users[0]?.id || '';
 }
 
 // --- Host trust & access helpers -------------------------------------------
@@ -667,12 +496,17 @@ function isPathInside(parent: string, child: string): boolean {
 
 function isAllowedSyncFolderPath(raw: string): boolean {
   if (process.env.LOCALCLOUD_ALLOW_CUSTOM_SYNC_PATHS === '1') return true;
-  return isPathInside(SYNC_FOLDERS_ROOT, raw);
+  const resolved = path.resolve(raw);
+  if (isPathInside(SYNC_FOLDERS_ROOT, resolved)) return true;
+  // Custom absolute folders are configured only through host-only account settings.
+  return path.isAbsolute(raw) && normalizeForCompare(path.parse(resolved).root) !== normalizeForCompare(resolved);
 }
 
 function validateSyncFolderPath(raw: unknown): string | null {
   if (typeof raw !== 'string' || !raw.trim()) return null;
-  const resolved = path.resolve(raw.trim());
+  const trimmed = raw.trim();
+  const resolved = path.resolve(trimmed);
+  if (!path.isAbsolute(trimmed) && !isPathInside(SYNC_FOLDERS_ROOT, resolved)) return null;
   if (!isAllowedSyncFolderPath(resolved)) return null;
   return resolved;
 }
@@ -1376,13 +1210,13 @@ async function startServer() {
       res.status(400).json({ error: 'Имя пользователя обязательно.' });
       return;
     }
-    const id = `usr-${crypto.randomUUID().slice(0, 6)}`;
-    const slug = rawName.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '-') || id;
-    let syncFolderPath = defaultSyncFolderForUser(slug);
+    const id = `usr-${crypto.randomUUID()}`;
+    const slug = rawName.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '-') || 'user';
+    let syncFolderPath = defaultSyncFolderForUser(`${slug}-${id.slice(-8)}`);
     if (typeof req.body?.syncFolderPath === 'string' && req.body.syncFolderPath.trim()) {
       const requested = validateSyncFolderPath(req.body.syncFolderPath);
       if (!requested) {
-        res.status(400).json({ error: 'Папка синхронизации должна находиться внутри vault-data/sync-folders.' });
+        res.status(400).json({ error: 'Укажите абсолютный путь к папке синхронизации.' });
         return;
       }
       syncFolderPath = requested;
@@ -1416,7 +1250,7 @@ async function startServer() {
       if (!requireHostRequest(req, res)) return;
       const requested = validateSyncFolderPath(req.body.syncFolderPath);
       if (!requested) {
-        res.status(400).json({ error: 'Папка синхронизации должна находиться внутри vault-data/sync-folders.' });
+        res.status(400).json({ error: 'Укажите абсолютный путь к папке синхронизации.' });
         return;
       }
       user.syncFolderPath = requested;

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { FilePlus2, FolderPlus, FolderUp, Upload, X } from 'lucide-react';
+import { FilePlus2, FolderPlus, Upload, X } from 'lucide-react';
 import type { VaultFolder } from '../types/vault';
 
 export interface UploadTask {
@@ -40,7 +40,6 @@ export function UploadSheet({
   const [submitting, setSubmitting] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const dirInputRef = useRef<HTMLInputElement>(null);
 
   if (!open) return null;
 
@@ -146,19 +145,7 @@ export function UploadSheet({
                   e.target.value = '';
                 }}
               />
-              <input
-                ref={dirInputRef}
-                type="file"
-                multiple
-                webkitdirectory=""
-                className="hidden"
-                onChange={(e) => {
-                  handleFilesSelected(e.target.files);
-                  e.target.value = '';
-                }}
-              />
-
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
@@ -171,22 +158,6 @@ export function UploadSheet({
                     </span>
                     <span className="block text-xs text-slate-500 dark:text-slate-400">
                       Фото, видео, PDF
-                    </span>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => dirInputRef.current?.click()}
-                  className="flex flex-col items-start gap-2 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 hover:border-blue-500 text-left transition-colors min-h-[92px]"
-                >
-                  <FolderUp className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-                  <div>
-                    <span className="block text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Загрузить папку
-                    </span>
-                    <span className="block text-xs text-slate-500 dark:text-slate-400">
-                      Все фото с ПК
                     </span>
                   </div>
                 </button>
