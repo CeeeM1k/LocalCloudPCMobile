@@ -136,9 +136,3 @@ export interface SharedFilePublicInfo {
   createdAt: string;
   requiresPin: boolean;
 }
-
-export interface AndroidProjectFile {
-  path: string;
-  content: string;
-  size: number;
-}

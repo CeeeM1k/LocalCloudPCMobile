@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
   CheckCircle2,
-  Download,
   FolderOpen,
   FolderSync,
   Laptop,
@@ -18,7 +17,7 @@ import type {
   VaultStorageStats,
   WifiSyncSettings,
 } from '../types/vault';
-import { downloadZipArchive, testPcHandshake } from '../lib/api';
+import { testPcHandshake } from '../lib/api';
 import { formatBytes, formatShortDate, pluralizeItems } from '../lib/format';
 import { QrCodeBlock } from './QrCodeBlock';
 import { WebAccessPanel } from './WebAccessPanel';
@@ -73,8 +72,6 @@ export function SyncSettingsPanel({
   const [scanningNetwork, setScanningNetwork] = useState(false);
   const [syncingNow, setSyncingNow] = useState(false);
   const [handshakeStatus, setHandshakeStatus] = useState<string | null>(null);
-  const [downloadingArchive, setDownloadingArchive] = useState<'win' | 'android' | null>(null);
-  const [downloadError, setDownloadError] = useState<string | null>(null);
 
   useEffect(() => {
     setFolderDraft(currentUser.syncFolderPath);
@@ -93,7 +90,6 @@ export function SyncSettingsPanel({
 
   const handlePickPcFolder = async () => {
     if (!window.localCloudDesktop) {
-      setDownloadError('Выбор папки доступен в настольном приложении LocalCloud.');
       return;
     }
     const chosenPath = await window.localCloudDesktop.pickDirectory();
@@ -352,8 +348,8 @@ export function SyncSettingsPanel({
         </section>
       </div>
 
-      {/* Проверка синхронизации + Журнал + Сборки */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      {/* Проверка синхронизации + Журнал */}
+      <div className="grid grid-cols-1 gap-6">
         <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-3">
           <div className="flex items-center justify-between gap-3">
             <div>
@@ -410,60 +406,6 @@ export function SyncSettingsPanel({
           </div>
         </section>
 
-        <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 flex flex-col justify-between gap-4">
-          <div className="space-y-2">
-            <h3 className="text-base font-semibold font-display">
-              Приложения для Windows и Android
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              Скачайте готовые проекты для сборки локального клиента на ПК (Windows .exe через `build-windows-exe.bat`) и Android-приложения (`.apk` через `./gradlew assembleDebug`).
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              disabled={downloadingArchive !== null}
-              onClick={async () => {
-                setDownloadingArchive('win');
-                setDownloadError(null);
-                try {
-                  await downloadZipArchive('/api/desktop-project.zip', 'LocalCloudDesktop-EXE.zip');
-                } catch (err) {
-                  setDownloadError(err instanceof Error ? err.message : 'Ошибка скачивания.');
-                } finally {
-                  setDownloadingArchive(null);
-                }
-              }}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium min-h-[44px] whitespace-nowrap disabled:opacity-60"
-            >
-              <Download className="w-4 h-4" />
-              <span>{downloadingArchive === 'win' ? 'Подготовка ZIP...' : 'Скачать для Windows (ZIP)'}</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={downloadingArchive !== null}
-              onClick={async () => {
-                setDownloadingArchive('android');
-                setDownloadError(null);
-                try {
-                  await downloadZipArchive('/api/android-project.zip', 'LocalCloudMobile-Android.zip');
-                } catch (err) {
-                  setDownloadError(err instanceof Error ? err.message : 'Ошибка скачивания.');
-                } finally {
-                  setDownloadingArchive(null);
-                }
-              }}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium min-h-[44px] whitespace-nowrap disabled:opacity-60"
-            >
-              <Download className="w-4 h-4" />
-              <span>{downloadingArchive === 'android' ? 'Подготовка ZIP...' : 'Скачать для Android (ZIP)'}</span>
-            </button>
-          </div>
-
-          {downloadError && <p className="text-xs text-rose-600 dark:text-rose-400">{downloadError}</p>}
-        </section>
       </div>
     </div>
   );

@@ -1,5 +1,4 @@
 import type {
-  AndroidProjectFile,
   DiscoveredDevice,
   SharedFilePublicInfo,
   SyncLogEntry,
@@ -397,31 +396,4 @@ export async function verifySharePin(token: string, pin: string): Promise<boolea
     body: JSON.stringify({ pin }),
   });
   return res.ok;
-}
-
-export async function fetchAndroidProjectFiles(): Promise<AndroidProjectFile[]> {
-  const res = await fetch('/api/android-project/files');
-  if (!res.ok) throw new Error('Не удалось загрузить файлы Android-проекта.');
-  const data = (await res.json()) as { files: AndroidProjectFile[] };
-  return data.files;
-}
-
-export async function downloadZipArchive(url: string, filename: string): Promise<void> {
-  const res = await fetch(url, { cache: 'no-store' });
-  if (!res.ok) {
-    throw new Error(`Ошибка скачивания архива (${res.status}).`);
-  }
-  const blob = await res.blob();
-  const magic = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
-  if (magic[0] !== 0x50 || magic[1] !== 0x4b) {
-    throw new Error('Скачанный файл не является корректным ZIP-архивом.');
-  }
-  const objectUrl = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = objectUrl;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
 }
