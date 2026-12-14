@@ -45,7 +45,9 @@ import com.localcloud.mobile.sync.PcDiscoveryManager
 import com.localcloud.mobile.sync.WifiSyncWorker
 import com.localcloud.mobile.ui.*
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -100,7 +102,17 @@ fun LocalCloudApp() {
                 if (photo.labels.isNotEmpty()) return@forEachIndexed
                 val labels = runCatching {
                     val image = InputImage.fromFilePath(context, photo.uri)
-                    labeler.process(image).await().map { it.text.lowercase(Locale.ROOT) }
+                    suspendCancellableCoroutine { continuation ->
+                        labeler.process(image)
+                            .addOnSuccessListener { result ->
+                                if (continuation.isActive) {
+                                    continuation.resume(result.map { it.text.lowercase(Locale.ROOT) })
+                                }
+                            }
+                            .addOnFailureListener { error ->
+                                if (continuation.isActive) continuation.resumeWithException(error)
+                            }
+                    }
                 }.getOrDefault(emptyList())
                 photos = photos.toMutableList().also { it[index] = photo.copy(labels = labels) }
             }
