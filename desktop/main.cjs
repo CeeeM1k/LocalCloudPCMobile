@@ -10,6 +10,7 @@ let mainWindow = null;
 let serverProc = null;
 let bonjour = null;
 let tray = null;
+let shutdownStarted = false;
 let preferences = { minimizeToTray: true, launchAtStartup: false };
 
 function preferencesPath() {
@@ -217,7 +218,34 @@ app.whenReady().then(async () => {
   }
 });
 
-app.on('before-quit', () => {
-  if (bonjour) bonjour.unpublishAll(() => bonjour.destroy());
-  if (serverProc) serverProc.kill();
+app.on('before-quit', (event) => {
+  app.isQuitting = true;
+  if (tray) {
+    tray.destroy();
+    tray = null;
+  }
+  if (bonjour) {
+    const service = bonjour;
+    bonjour = null;
+    service.unpublishAll(() => service.destroy());
+  }
+
+  if (shutdownStarted || !serverProc || serverProc.exitCode !== null) {
+    serverProc = null;
+    return;
+  }
+
+  event.preventDefault();
+  shutdownStarted = true;
+  const child = serverProc;
+  const forceStopTimer = setTimeout(() => {
+    if (child.exitCode === null) child.kill('SIGKILL');
+  }, 3000);
+
+  child.once('exit', () => {
+    clearTimeout(forceStopTimer);
+    if (serverProc === child) serverProc = null;
+    app.quit();
+  });
+  child.kill();
 });
