@@ -16,6 +16,13 @@ data class HandshakeResponse(
     val protocol: String
 )
 
+data class SyncManifest(
+    val physicalFileCount: Int,
+    val trackedFileCount: Int,
+    val missingFileCount: Int,
+    val physicallyPresentHashes: Set<String>
+)
+
 class LocalCloudApi {
     private val client = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
@@ -39,21 +46,33 @@ class LocalCloudApi {
         }
     }
 
-    suspend fun fetchRemoteHashes(baseUrl: String): Set<String> = withContext(Dispatchers.IO) {
+    suspend fun fetchSyncManifest(baseUrl: String): SyncManifest = withContext(Dispatchers.IO) {
         val clean = baseUrl.trimEnd('/')
         val req = Request.Builder().url("$clean/api/sync/manifest").get().build()
         client.newCall(req).execute().use { res ->
-            if (!res.isSuccessful) return@withContext emptySet()
+            check(res.isSuccessful) { "Manifest HTTP ${res.code}" }
             val obj = JSONObject(res.body?.string().orEmpty())
-            val arr = obj.optJSONArray("files") ?: return@withContext emptySet()
-            buildSet {
+            val arr = obj.optJSONArray("files")
+            val hashes = buildSet {
+                if (arr == null) return@buildSet
                 for (i in 0 until arr.length()) {
-                    val sha = arr.getJSONObject(i).optString("sha256")
-                    if (sha.isNotBlank()) add(sha)
+                    val file = arr.getJSONObject(i)
+                    val sha = file.optString("sha256")
+                    // Older desktop builds don't report this field; retain compatibility.
+                    if (sha.isNotBlank() && file.optBoolean("physicallyPresent", true)) add(sha)
                 }
             }
+            SyncManifest(
+                physicalFileCount = obj.optInt("physicalFileCount", hashes.size),
+                trackedFileCount = obj.optInt("trackedFileCount", arr?.length() ?: hashes.size),
+                missingFileCount = obj.optInt("missingFileCount", 0),
+                physicallyPresentHashes = hashes
+            )
         }
     }
+
+    suspend fun fetchRemoteHashes(baseUrl: String): Set<String> =
+        fetchSyncManifest(baseUrl).physicallyPresentHashes
 
     suspend fun uploadMediaBytes(
         baseUrl: String,

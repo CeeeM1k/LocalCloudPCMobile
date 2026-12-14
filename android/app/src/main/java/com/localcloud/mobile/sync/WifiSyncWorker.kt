@@ -8,6 +8,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.provider.MediaStore
+import android.net.Uri
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -39,12 +40,6 @@ class WifiSyncWorker(
         val handshake = api.handshake(config.pcHostUrl)
         if (handshake.isFailure) return Result.retry()
 
-        val remoteHashes = if (config.conflictPolicy == ConflictPolicy.SKIP_HASH) {
-            api.fetchRemoteHashes(config.pcHostUrl)
-        } else {
-            emptySet()
-        }
-
         val enabledFolderPaths = config.syncFolders.filter { it.enabled }.map { it.path }
         if (enabledFolderPaths.isEmpty()) return Result.success()
 
@@ -56,6 +51,7 @@ class WifiSyncWorker(
             MediaStore.Images.Media.RELATIVE_PATH
         )
 
+        val selectedPhotos = mutableListOf<SyncPhoto>()
         resolver.query(
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
             projection,
@@ -69,25 +65,92 @@ class WifiSyncWorker(
             val pathCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.RELATIVE_PATH)
 
             while (cursor.moveToNext()) {
-                val relPath = cursor.getString(pathCol).orEmpty().trimEnd('/')
-                if (enabledFolderPaths.none { relPath.contains(it, ignoreCase = true) }) continue
-
+                val relPath = cursor.getString(pathCol).orEmpty().trim('/')
+                if (enabledFolderPaths.none { folder ->
+                        relPath.equals(folder.trim('/'), ignoreCase = true) ||
+                            relPath.startsWith("${folder.trim('/')}/", ignoreCase = true)
+                    }) continue
                 val id = cursor.getLong(idCol)
-                val name = cursor.getString(nameCol) ?: "IMG_$id.jpg"
-                val mime = cursor.getString(mimeCol) ?: "image/jpeg"
-                val contentUri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
-
-                val bytes = resolver.openInputStream(contentUri)?.use { it.readBytes() } ?: continue
-                val sha = sha256(bytes)
-                if (config.conflictPolicy == ConflictPolicy.SKIP_HASH && remoteHashes.contains(sha)) {
-                    continue
-                }
-                api.uploadMediaBytes(config.pcHostUrl, name, mime, relPath.ifBlank { "DCIM/Camera" }, bytes)
+                selectedPhotos += SyncPhoto(
+                    id = id,
+                    uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id),
+                    name = cursor.getString(nameCol) ?: "IMG_$id.jpg",
+                    mime = cursor.getString(mimeCol) ?: "image/jpeg",
+                    folder = relPath.ifBlank { "DCIM/Camera" }
+                )
             }
         }
 
-        settingsStore.update { it.copy(lastSyncTimestamp = System.currentTimeMillis()) }
-        return Result.success()
+        val manifest = runCatching { api.fetchSyncManifest(config.pcHostUrl) }.getOrElse { return Result.retry() }
+        val remoteHashes = manifest.physicallyPresentHashes.toMutableSet()
+        val syncedIds = config.syncedPhotoIds.toMutableSet()
+        val syncedHashes = config.syncedPhotoHashes.toMutableMap()
+        syncedHashes.entries.removeAll { it.value !in remoteHashes }
+        syncedIds.retainAll(syncedHashes.keys)
+        val localHashes = mutableMapOf<Long, String>()
+        settingsStore.update {
+            it.copy(syncInProgress = true, syncProgress = 0, syncTotal = selectedPhotos.size)
+        }
+        var completed = 0
+        var allUploaded = true
+        return try {
+            for (photo in selectedPhotos) {
+                val bytes = resolver.openInputStream(photo.uri)?.use { it.readBytes() }
+                if (bytes == null) {
+                    allUploaded = false
+                } else {
+                    val sha = sha256(bytes)
+                    localHashes[photo.id] = sha
+                    val alreadyPresent = config.conflictPolicy == ConflictPolicy.SKIP_HASH && sha in remoteHashes
+                    if (alreadyPresent) {
+                        syncedIds += photo.id
+                        syncedHashes[photo.id] = sha
+                    } else {
+                        val uploaded = runCatching {
+                            api.uploadMediaBytes(config.pcHostUrl, photo.name, photo.mime, photo.folder, bytes)
+                        }.getOrDefault(false)
+                        if (uploaded) {
+                            remoteHashes += sha
+                            syncedIds += photo.id
+                            syncedHashes[photo.id] = sha
+                        } else {
+                            syncedIds -= photo.id
+                            syncedHashes.remove(photo.id)
+                            allUploaded = false
+                        }
+                    }
+                }
+                completed++
+                settingsStore.update {
+                    it.copy(
+                        syncProgress = completed,
+                        syncedPhotoIds = syncedIds.toSet(),
+                        syncedPhotoHashes = syncedHashes.toMap()
+                    )
+                }
+            }
+            if (!allUploaded) return Result.retry()
+            val verifiedManifest = runCatching { api.fetchSyncManifest(config.pcHostUrl) }.getOrElse { return Result.retry() }
+            val stillMissing = selectedPhotos.any { photo ->
+                val sha = localHashes[photo.id] ?: return@any true
+                sha !in verifiedManifest.physicallyPresentHashes
+            }
+            if (stillMissing) return Result.retry()
+            settingsStore.update {
+                it.copy(
+                    lastSyncTimestamp = System.currentTimeMillis(),
+                    syncProgress = selectedPhotos.size,
+                    syncTotal = selectedPhotos.size,
+                    syncedPhotoIds = syncedIds.toSet(),
+                    syncedPhotoHashes = syncedHashes.toMap()
+                )
+            }
+            Result.success()
+        } catch (_: Exception) {
+            Result.retry()
+        } finally {
+            settingsStore.update { it.copy(syncInProgress = false) }
+        }
     }
 
     private fun isOnWifi(): Boolean {
@@ -112,6 +175,14 @@ class WifiSyncWorker(
 
     private fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    private data class SyncPhoto(
+        val id: Long,
+        val uri: Uri,
+        val name: String,
+        val mime: String,
+        val folder: String
+    )
 
     companion object {
         private const val PERIODIC_WORK_NAME = "localcloud_wifi_periodic_sync"

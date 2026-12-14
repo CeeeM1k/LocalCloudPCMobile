@@ -110,6 +110,7 @@ function createWindow({ show = true } = {}) {
     minWidth: 960,
     minHeight: 640,
     title: 'LocalCloud PC Sync Host',
+    icon: path.join(__dirname, process.platform === 'win32' ? 'localcloud.ico' : 'localcloud.png'),
     show,
     autoHideMenuBar: true,
     webPreferences: {
@@ -190,7 +191,7 @@ app.whenReady().then(async () => {
   ]);
 
   try {
-    const iconPath = path.join(__dirname, 'tray.png');
+    const iconPath = path.join(__dirname, 'localcloud.png');
     const icon = fs.existsSync(iconPath)
       ? iconPath
       : nativeImage.createFromDataURL(

@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.localcloud.mobile.data.ConflictPolicy
 import com.localcloud.mobile.data.SyncSettingsStore
+import com.localcloud.mobile.data.SyncFolderRule
 import com.localcloud.mobile.data.UploadQuality
 import com.localcloud.mobile.sync.DiscoveredPcHost
 import com.localcloud.mobile.sync.LocalCloudApi
@@ -27,6 +28,7 @@ import kotlinx.coroutines.launch
 fun SyncSettingsScreen(
     settingsStore: SyncSettingsStore,
     discoveredHosts: List<DiscoveredPcHost>,
+    deviceFolders: List<SyncFolderRule>,
     onSyncNow: () -> Unit,
     onConnectionChanged: (Boolean) -> Unit
 ) {
@@ -39,6 +41,16 @@ fun SyncSettingsScreen(
     var connected by remember { mutableStateOf(false) }
     var connectionMessage by remember { mutableStateOf<String?>(null) }
     var testing by remember { mutableStateOf(false) }
+    var physicalFileCount by remember { mutableIntStateOf(0) }
+    var trackedFileCount by remember { mutableIntStateOf(0) }
+    var missingFileCount by remember { mutableIntStateOf(0) }
+    val visibleFolders = remember(config.syncFolders, deviceFolders) {
+        deviceFolders.map { discovered ->
+            config.syncFolders.find { it.path.equals(discovered.path, ignoreCase = true) } ?: discovered
+        } + config.syncFolders.filter { configured ->
+            deviceFolders.none { it.path.equals(configured.path, ignoreCase = true) }
+        }
+    }
 
     fun testAndSave(url: String) {
         val normalized = url.trim().trimEnd('/')
@@ -77,6 +89,16 @@ fun SyncSettingsScreen(
         }
     }
 
+    LaunchedEffect(config.pcHostUrl, connected, config.lastSyncTimestamp) {
+        if (connected && config.pcHostUrl.isNotBlank()) {
+            runCatching { api.fetchSyncManifest(config.pcHostUrl) }.onSuccess { manifest ->
+                physicalFileCount = manifest.physicalFileCount
+                trackedFileCount = manifest.trackedFileCount
+                missingFileCount = manifest.missingFileCount
+            }
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 28.dp),
@@ -92,7 +114,15 @@ fun SyncSettingsScreen(
                     Icon(if (connected) Icons.Rounded.Wifi else Icons.Rounded.WifiOff, contentDescription = null)
                     Column(Modifier.weight(1f)) {
                         Text(if (connected) "Компьютер подключён" else "Нет подключения к ПК", style = MaterialTheme.typography.titleMedium)
-                        Text(connectionMessage ?: "Подключите телефон к LocalCloud на компьютере", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            if (connected && config.syncInProgress) {
+                                "Синхронизация ${config.syncProgress}/${config.syncTotal} · на диске: $physicalFileCount · не хватает: $missingFileCount"
+                            } else if (connected) {
+                                "На диске: $physicalFileCount · в библиотеке: $trackedFileCount · отсутствует: $missingFileCount"
+                            }
+                            else connectionMessage ?: "Подключите телефон к LocalCloud на компьютере",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     }
                     if (connected) Icon(Icons.Rounded.CheckCircle, contentDescription = "Подключено")
                 }
@@ -165,10 +195,15 @@ fun SyncSettingsScreen(
             Card {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Папки телефона", style = MaterialTheme.typography.titleMedium)
-                    config.syncFolders.forEach { folder ->
+                    visibleFolders.forEach { folder ->
                         SettingSwitch(folder.label, folder.enabled) { enabled ->
                             settingsStore.update { current ->
-                                current.copy(syncFolders = current.syncFolders.map { if (it.path == folder.path) it.copy(enabled = enabled) else it })
+                                val currentRule = current.syncFolders.find { it.path.equals(folder.path, ignoreCase = true) }
+                                val nextRule = folder.copy(enabled = enabled)
+                                current.copy(
+                                    syncFolders = if (currentRule == null) current.syncFolders + nextRule
+                                    else current.syncFolders.map { if (it.path.equals(folder.path, ignoreCase = true)) nextRule else it }
+                                )
                             }
                         }
                     }

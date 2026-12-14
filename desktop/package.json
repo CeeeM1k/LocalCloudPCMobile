@@ -17,6 +17,8 @@
     "files": [
       "main.cjs",
       "preload.cjs",
+      "localcloud.png",
+      "localcloud.ico",
       "tray.png",
       "server.cjs",
       "package.json"
@@ -28,7 +30,8 @@
       }
     ],
     "win": {
-      "target": "portable"
+      "target": "portable",
+      "icon": "localcloud.ico"
     }
   },
   "dependencies": {

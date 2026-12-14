@@ -419,20 +419,101 @@ function mirrorFileToUserSyncFolder(
   user: UserProfile | undefined,
   fileName: string,
   data: Buffer,
-): void {
-  if (!user || !user.syncFolderPath) return;
+  deviceFolder = '',
+): boolean {
+  if (!user || !user.syncFolderPath) return false;
   try {
-    const trimmed = user.syncFolderPath.trim();
-    if (!trimmed) return;
-    // On Linux, ignore Windows drive strings like C:\... unless actually valid local path
-    if (process.platform !== 'win32' && /^[A-Za-z]:[\\/]/.test(trimmed)) return;
-    const resolved = path.resolve(trimmed);
-    if (!isAllowedSyncFolderPath(resolved)) return;
-    ensureDir(resolved);
-    fs.writeFileSync(path.join(resolved, sanitizeFileName(fileName)), data);
+    const root = validateSyncFolderPath(user.syncFolderPath);
+    if (!root) return false;
+    const segments = deviceFolder
+      .replace(/\\/g, '/')
+      .split('/')
+      .filter((segment) => segment && segment !== '.' && segment !== '..')
+      .map((segment) => sanitizeFileName(segment));
+    ensureDir(root);
+    let targetDirectory = root;
+    for (const segment of segments) {
+      targetDirectory = path.join(targetDirectory, segment);
+      if (fs.existsSync(targetDirectory)) {
+        const stat = fs.lstatSync(targetDirectory);
+        if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
+      } else {
+        fs.mkdirSync(targetDirectory);
+      }
+    }
+    const realRoot = fs.realpathSync(root);
+    if (!isPathInside(realRoot, fs.realpathSync(targetDirectory))) return false;
+    const targetFile = path.resolve(targetDirectory, sanitizeFileName(fileName));
+    if (!isPathInside(root, targetFile)) return false;
+    if (fs.existsSync(targetFile) && (fs.lstatSync(targetFile).isSymbolicLink() || !fs.lstatSync(targetFile).isFile())) {
+      return false;
+    }
+    fs.writeFileSync(targetFile, data);
+    return true;
   } catch {
-    // Non-fatal if path is read-only or virtual
+    return false;
   }
+}
+
+const legacySyncHashCache = new Map<string, { size: number; modifiedAt: number; sha256: string }>();
+
+function isUserSyncFilePresent(user: UserProfile | undefined, file: StoredFile): boolean {
+  if (!user?.syncFolderPath) return false;
+  const root = validateSyncFolderPath(user.syncFolderPath);
+  if (!root) return false;
+  const segments = (file.deviceFolder || '')
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter((segment) => segment && segment !== '.' && segment !== '..')
+    .map((segment) => sanitizeFileName(segment));
+  const nestedPath = path.resolve(root, ...segments, sanitizeFileName(file.name));
+  if (isPathInside(root, nestedPath)) {
+    try {
+      const stat = fs.statSync(nestedPath);
+      // New writes preserve source folders, so matching size and presence is sufficient
+      // to avoid hashing the entire library for each manifest request.
+      if (stat.isFile() && stat.size === file.size) return true;
+    } catch {
+      // Try the previous flat layout below.
+    }
+  }
+
+  const legacyPath = path.resolve(root, sanitizeFileName(file.name));
+  if (!isPathInside(root, legacyPath)) return false;
+  try {
+    const stat = fs.statSync(legacyPath);
+    if (!stat.isFile() || stat.size !== file.size) return false;
+    const cached = legacySyncHashCache.get(legacyPath);
+    let actualSha = cached?.size === stat.size && cached.modifiedAt === stat.mtimeMs
+      ? cached.sha256
+      : '';
+    if (!actualSha) {
+      actualSha = sha256Buffer(fs.readFileSync(legacyPath));
+      legacySyncHashCache.set(legacyPath, { size: stat.size, modifiedAt: stat.mtimeMs, sha256: actualSha });
+    }
+    return actualSha === file.sha256;
+  } catch {
+    return false;
+  }
+}
+
+function countUserSyncFiles(user: UserProfile | undefined): number {
+  if (!user?.syncFolderPath) return 0;
+  const root = validateSyncFolderPath(user.syncFolderPath);
+  if (!root) return 0;
+  const count = (directory: string): number => {
+    try {
+      return fs.readdirSync(directory, { withFileTypes: true }).reduce((total, entry) => {
+        const fullPath = path.join(directory, entry.name);
+        if (entry.isFile()) return total + 1;
+        if (entry.isDirectory()) return total + count(fullPath);
+        return total;
+      }, 0);
+    } catch {
+      return 0;
+    }
+  };
+  return count(root);
 }
 
 function resolveUserId(db: VaultDatabase, req: Request): string {
@@ -1293,16 +1374,20 @@ async function startServer() {
     const allowedExts = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.mp4', '.mov', '.pdf', '.md', '.txt']);
     let imported = 0;
     const now = new Date().toISOString();
-    for (const entry of fs.readdirSync(targetDir, { withFileTypes: true })) {
-      if (!entry.isFile()) continue;
+    const scanDirectory = (directory: string, relativeDirectory = ''): void => {
+      for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+        const fullPath = path.join(directory, entry.name);
+        const relativePath = relativeDirectory ? path.join(relativeDirectory, entry.name) : entry.name;
+        if (entry.isDirectory()) {
+          scanDirectory(fullPath, relativePath);
+          continue;
+        }
+        if (!entry.isFile()) continue;
       const ext = path.extname(entry.name).toLowerCase();
-      if (!allowedExts.has(ext)) continue;
-      const fullPath = path.join(targetDir, entry.name);
-      const buf = fs.readFileSync(fullPath);
-      const sha = sha256Buffer(buf);
-      if (db.files.some((f) => f.ownerId === user.id && !f.trashed && f.sha256 === sha)) {
-        continue;
-      }
+        if (!allowedExts.has(ext)) continue;
+        const buf = fs.readFileSync(fullPath);
+        const sha = sha256Buffer(buf);
+        if (db.files.some((f) => f.ownerId === user.id && !f.trashed && f.sha256 === sha)) continue;
       const mimeType =
         ext === '.png'
           ? 'image/png'
@@ -1317,33 +1402,35 @@ async function startServer() {
                   : ext === '.txt'
                     ? 'text/plain'
                     : 'image/jpeg';
-      const id = `fil-${crypto.randomUUID().slice(0, 8)}`;
-      const diskName = `${id}${ext}`;
-      fs.writeFileSync(path.join(FILES_DIR, diskName), buf);
-      db.files.unshift({
-        id,
-        ownerId: user.id,
-        name: sanitizeFileName(entry.name),
-        folderId: null,
-        albumIds: [],
-        deviceFolder: path.basename(targetDir) || 'Папка ПК',
-        mimeType,
-        size: buf.length,
-        sha256: sha,
-        diskName,
-        takenAt: now,
-        createdAt: now,
-        updatedAt: now,
-        starred: false,
-        trashed: false,
-        locked: false,
-        syncState: 'synced',
-        cameraMeta: `Папка ПК · ${user.name}`,
-        shareToken: null,
-        sharePinHash: null,
-      });
-      imported += 1;
-    }
+        const id = `fil-${crypto.randomUUID().slice(0, 8)}`;
+        const diskName = `${id}${ext}`;
+        fs.writeFileSync(path.join(FILES_DIR, diskName), buf);
+        db.files.unshift({
+          id,
+          ownerId: user.id,
+          name: sanitizeFileName(entry.name),
+          folderId: null,
+          albumIds: [],
+          deviceFolder: path.dirname(relativePath) === '.' ? path.basename(targetDir) || 'Папка ПК' : path.dirname(relativePath),
+          mimeType,
+          size: buf.length,
+          sha256: sha,
+          diskName,
+          takenAt: now,
+          createdAt: now,
+          updatedAt: now,
+          starred: false,
+          trashed: false,
+          locked: false,
+          syncState: 'synced',
+          cameraMeta: `Папка ПК · ${user.name}`,
+          shareToken: null,
+          sharePinHash: null,
+        });
+        imported += 1;
+      }
+    };
+    scanDirectory(targetDir);
     if (imported > 0) writeDb(db);
     res.json({ imported, folderPath: user.syncFolderPath });
   });
@@ -1441,18 +1528,25 @@ async function startServer() {
       return;
     }
     recordPeerFromRequest(req, db, { userId: ownerId });
+    const owner = db.users.find((u) => u.id === ownerId);
+    const files = db.files
+      .filter((f) => f.ownerId === ownerId && !f.trashed)
+      .map((f) => ({
+        id: f.id,
+        name: f.name,
+        sha256: f.sha256,
+        size: f.size,
+        takenAt: f.takenAt,
+        deviceFolder: f.deviceFolder,
+        physicallyPresent: isUserSyncFilePresent(owner, f),
+      }));
+    const missingFileCount = files.filter((f) => !f.physicallyPresent).length;
     res.json({
       userId: ownerId,
-      files: db.files
-        .filter((f) => f.ownerId === ownerId && !f.trashed)
-        .map((f) => ({
-          id: f.id,
-          name: f.name,
-          sha256: f.sha256,
-          size: f.size,
-          takenAt: f.takenAt,
-          deviceFolder: f.deviceFolder,
-        })),
+      files,
+      physicalFileCount: countUserSyncFiles(owner),
+      trackedFileCount: files.length,
+      missingFileCount,
     });
   });
 
@@ -1761,18 +1855,31 @@ async function startServer() {
           (f) => f.ownerId === ownerId && !f.trashed && f.sha256 === sha,
         );
         if (duplicate) {
+          const mirrored = mirrorFileToUserSyncFolder(
+            ownerProfile,
+            duplicate.name,
+            buffer,
+            duplicate.deviceFolder || deviceFolder,
+          );
+          if (!mirrored) {
+            res.status(500).json({ error: 'Не удалось сохранить файл в папку синхронизации на ПК.' });
+            return;
+          }
           res.status(200).json({ file: toPublicFile(duplicate), deduplicated: true });
           return;
         }
       }
 
+      if (!mirrorFileToUserSyncFolder(ownerProfile, name, buffer, deviceFolder)) {
+        res.status(500).json({ error: 'Не удалось сохранить файл в папку синхронизации на ПК.' });
+        return;
+      }
       const id = `fil-${crypto.randomUUID().slice(0, 8)}`;
       const ext = getSafeExtension(name, mimeType);
       const diskName = `${id}${ext}`;
       const filePath = path.join(FILES_DIR, diskName);
 
       fs.writeFileSync(filePath, buffer);
-      mirrorFileToUserSyncFolder(ownerProfile, name, buffer);
 
       const now = new Date().toISOString();
       const syncState: SyncState = db.syncSettings.enabled ? 'synced' : 'pending';

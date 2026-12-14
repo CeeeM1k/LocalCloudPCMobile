@@ -3,8 +3,13 @@ package com.localcloud.mobile.ui
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -24,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -43,9 +49,9 @@ data class DevicePhoto(
     val uri: Uri,
     val displayName: String,
     val dateGroup: String,
-    val syncedToPc: Boolean,
     val folder: String,
-    val labels: List<String> = emptyList()
+    val labels: List<String> = emptyList(),
+    val searchSignature: String = ""
 )
 
 data class MemoryHighlight(
@@ -61,6 +67,8 @@ fun PhotosTimelineScreen(
     photos: List<DevicePhoto>,
     memories: List<MemoryHighlight>,
     selectedIds: Set<Long>,
+    syncInProgress: Boolean,
+    syncedPhotoIds: Set<Long>,
     onToggleSelect: (Long) -> Unit,
     onOpenPhoto: (DevicePhoto) -> Unit,
     onOpenMemory: (MemoryHighlight) -> Unit
@@ -173,15 +181,40 @@ fun PhotosTimelineScreen(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
-                    Icon(
-                        imageVector = if (photo.syncedToPc) Icons.Rounded.CloudDone else Icons.Rounded.CloudQueue,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.9f),
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(6.dp)
-                            .size(16.dp)
-                    )
+                    val synced = photo.id in syncedPhotoIds
+                    if (synced) {
+                        Icon(
+                            imageVector = Icons.Rounded.CloudDone,
+                            contentDescription = "Сохранено на ПК",
+                            tint = Color.White,
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).size(18.dp)
+                        )
+                    } else if (syncInProgress) {
+                        val transition = rememberInfiniteTransition(label = "photoSyncRotation-${photo.id}")
+                        val rotation by transition.animateFloat(
+                            initialValue = 0f,
+                            targetValue = 360f,
+                            animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing)),
+                            label = "photoSyncRotation"
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Синхронизация",
+                            tint = Color.White,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(6.dp)
+                                .size(18.dp)
+                                .graphicsLayer { rotationZ = rotation }
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.CloudQueue,
+                            contentDescription = "Ожидает синхронизации",
+                            tint = Color.White,
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).size(18.dp)
+                        )
+                    }
                     AnimatedVisibility(
                         visible = isSelected,
                         enter = fadeIn(),

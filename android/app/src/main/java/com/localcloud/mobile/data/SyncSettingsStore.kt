@@ -35,7 +35,12 @@ data class WifiSyncConfig(
         SyncFolderRule("Movies/ScreenRecordings", "Screen Recordings", false),
         SyncFolderRule("Download", "Downloads", false)
     ),
-    val lastSyncTimestamp: Long = 0L
+    val lastSyncTimestamp: Long = 0L,
+    val syncInProgress: Boolean = false,
+    val syncProgress: Int = 0,
+    val syncTotal: Int = 0,
+    val syncedPhotoIds: Set<Long> = emptySet(),
+    val syncedPhotoHashes: Map<Long, String> = emptyMap()
 )
 
 class SyncSettingsStore(context: Context) {
@@ -64,6 +69,19 @@ class SyncSettingsStore(context: Context) {
                     add(SyncFolderRule(f.getString("path"), f.getString("label"), f.getBoolean("enabled")))
                 }
             }.ifEmpty { WifiSyncConfig().syncFolders }
+            val syncedIds = buildSet {
+                val arr = obj.optJSONArray("syncedPhotoIds") ?: JSONArray()
+                for (i in 0 until arr.length()) add(arr.getLong(i))
+            }
+            val syncedHashes = buildMap {
+                val hashes = obj.optJSONObject("syncedPhotoHashes") ?: JSONObject()
+                val keys = hashes.keys()
+                while (keys.hasNext()) {
+                    val id = keys.next().toLongOrNull() ?: continue
+                    val hash = hashes.optString(id.toString())
+                    if (hash.isNotBlank()) put(id, hash)
+                }
+            }
 
             WifiSyncConfig(
                 enabled = obj.optBoolean("enabled", true),
@@ -79,7 +97,12 @@ class SyncSettingsStore(context: Context) {
                 conflictPolicy = ConflictPolicy.valueOf(obj.optString("conflictPolicy", "SKIP_HASH")),
                 twoWayDelete = obj.optBoolean("twoWayDelete", false),
                 syncFolders = folders,
-                lastSyncTimestamp = obj.optLong("lastSyncTimestamp", 0L)
+                lastSyncTimestamp = obj.optLong("lastSyncTimestamp", 0L),
+                syncInProgress = obj.optBoolean("syncInProgress", false),
+                syncProgress = obj.optInt("syncProgress", 0),
+                syncTotal = obj.optInt("syncTotal", 0),
+                syncedPhotoIds = syncedIds,
+                syncedPhotoHashes = syncedHashes
             )
         } catch (_: Exception) {
             WifiSyncConfig()
@@ -103,6 +126,13 @@ class SyncSettingsStore(context: Context) {
             put("conflictPolicy", updated.conflictPolicy.name)
             put("twoWayDelete", updated.twoWayDelete)
             put("lastSyncTimestamp", updated.lastSyncTimestamp)
+            put("syncInProgress", updated.syncInProgress)
+            put("syncProgress", updated.syncProgress)
+            put("syncTotal", updated.syncTotal)
+            put("syncedPhotoIds", JSONArray(updated.syncedPhotoIds.toList()))
+            put("syncedPhotoHashes", JSONObject().apply {
+                updated.syncedPhotoHashes.forEach { (id, hash) -> put(id.toString(), hash) }
+            })
             put("syncFolders", JSONArray().apply {
                 updated.syncFolders.forEach { rule ->
                     put(JSONObject().apply {

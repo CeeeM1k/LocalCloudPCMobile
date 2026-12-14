@@ -13,6 +13,7 @@ test('LocalCloud Multi-User Sync, Folder Switching & Network Discovery', async (
   let originalUser2Folder = null;
   let customUser2Folder = null;
   let authProbeFileId = null;
+  let collisionFileId = null;
 
   await t.test('1. Handshake identifies localcloud Wi-Fi sync v2 & mDNS service', async () => {
     const res = await fetch(`${BASE_URL}/api/sync/handshake`);
@@ -103,7 +104,23 @@ test('LocalCloud Multi-User Sync, Folder Switching & Network Discovery', async (
     assert.equal(dupBody.deduplicated, true);
     assert.equal(dupBody.file.id, uploadedFileId);
 
-    // Must appear in User 2 manifest, NOT User 1 manifest
+    // Same filename in another phone folder must not overwrite the first physical copy.
+    const secondBytes = Buffer.from(`second-folder-probe-${Date.now()}-${Math.random()}`, 'utf8');
+    const secondUpload = await fetch(`${BASE_URL}/api/files/upload`, {
+      method: 'POST',
+      headers: {
+        'X-User-Id': user2Id,
+        'X-File-Name': encodeURIComponent('sync-e2e-probe.jpg'),
+        'X-Mime-Type': 'image/jpeg',
+        'X-Device-Folder': 'Pictures/Screenshots',
+        'X-Sync-Origin': 'mobile',
+      },
+      body: secondBytes,
+    });
+    assert.equal(secondUpload.status, 201);
+    collisionFileId = (await secondUpload.json()).file.id;
+
+    // Both indexed files must exist under their phone-folder paths.
     const [m2Res, m1Res] = await Promise.all([
       fetch(`${BASE_URL}/api/sync/manifest?userId=${user2Id}`),
       fetch(`${BASE_URL}/api/sync/manifest?userId=usr-1`),
@@ -111,7 +128,37 @@ test('LocalCloud Multi-User Sync, Folder Switching & Network Discovery', async (
     const m2 = await m2Res.json();
     const m1 = await m1Res.json();
     assert.ok(m2.files.some((f) => f.id === uploadedFileId));
+    assert.ok(m2.files.some((f) => f.id === collisionFileId));
+    assert.equal(m2.physicalFileCount, 2);
+    assert.equal(m2.missingFileCount, 0);
+    assert.equal(
+      (await fs.readFile(path.join(customUser2Folder, 'DCIM', 'Camera', 'sync-e2e-probe.jpg'))).toString(),
+      sampleBytes.toString(),
+    );
+    assert.equal(
+      (await fs.readFile(path.join(customUser2Folder, 'Pictures', 'Screenshots', 'sync-e2e-probe.jpg'))).toString(),
+      secondBytes.toString(),
+    );
     assert.equal(m1.files.some((f) => f.id === uploadedFileId), false);
+
+    // Deleting a PC copy marks that item missing; a duplicate upload repairs it.
+    await fs.rm(path.join(customUser2Folder, 'Pictures', 'Screenshots', 'sync-e2e-probe.jpg'));
+    const missingManifest = await (await fetch(`${BASE_URL}/api/sync/manifest?userId=${user2Id}`)).json();
+    assert.equal(missingManifest.files.find((f) => f.id === collisionFileId).physicallyPresent, false);
+    assert.equal(missingManifest.missingFileCount, 1);
+    const repair = await fetch(`${BASE_URL}/api/files/upload`, {
+      method: 'POST',
+      headers: {
+        'X-User-Id': user2Id,
+        'X-File-Name': encodeURIComponent('sync-e2e-probe.jpg'),
+        'X-Mime-Type': 'image/jpeg',
+        'X-Device-Folder': 'Pictures/Screenshots',
+      },
+      body: secondBytes,
+    });
+    assert.equal(repair.status, 200);
+    const repairedManifest = await (await fetch(`${BASE_URL}/api/sync/manifest?userId=${user2Id}`)).json();
+    assert.equal(repairedManifest.missingFileCount, 0);
 
     const contentRes = await fetch(`${BASE_URL}/api/files/${uploadedFileId}/content`);
     assert.equal(contentRes.status, 200);
@@ -392,6 +439,12 @@ test('LocalCloud Multi-User Sync, Folder Switching & Network Discovery', async (
   await t.test('10. Cleanup test probe file & restore default user state', async () => {
     if (uploadedFileId) {
       const delRes = await fetch(`${BASE_URL}/api/files/${uploadedFileId}?permanent=true`, {
+        method: 'DELETE',
+      });
+      assert.equal(delRes.status, 200);
+    }
+    if (collisionFileId) {
+      const delRes = await fetch(`${BASE_URL}/api/files/${collisionFileId}?permanent=true`, {
         method: 'DELETE',
       });
       assert.equal(delRes.status, 200);
