@@ -114,6 +114,7 @@ interface VaultDatabase {
   syncSettings: WifiSyncSettings;
   syncLogs: SyncLogEntry[];
   lockedPinHash: string | null;
+  webPasswordHash: string | null;
 }
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -369,6 +370,7 @@ function readDb(): VaultDatabase {
         syncSettings: parsed.syncSettings || defaultSyncSettings(),
         syncLogs: (parsed.syncLogs || []).map((l) => ({ ...l, ownerId: l.ownerId || 'usr-1' })),
         lockedPinHash: parsed.lockedPinHash ?? null,
+        webPasswordHash: parsed.webPasswordHash ?? null,
       };
       if (!migrated.files.some((f) => f.ownerId === 'usr-2')) {
         seedSecondaryUserMedia(migrated, 'usr-2');
@@ -554,6 +556,7 @@ function seedInitialVault(): VaultDatabase {
     syncSettings: defaultSyncSettings(),
     syncLogs: syncLogs.slice(0, 30),
     lockedPinHash: null,
+    webPasswordHash: null,
   };
 
   seedSecondaryUserMedia(db, users[1].id);
@@ -623,8 +626,17 @@ function resolveUserId(db: VaultDatabase, req: Request): string {
 // The PC that runs the server is the control plane. Read-only sync endpoints and
 // uploads stay available on the LAN, while destructive/admin actions are only
 // accepted from the loopback interface (the desktop app / local browser).
+function clientAddress(req: Request): string {
+  // Test hook: lets the API test suite simulate a request from another LAN device.
+  if (process.env.LOCALCLOUD_TEST_REMOTE_HEADER === '1') {
+    const fake = req.header('X-Test-Remote-Addr');
+    if (fake) return fake;
+  }
+  return (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+}
+
 function isLoopbackRequest(req: Request): boolean {
-  const addr = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  const addr = clientAddress(req);
   if (!addr) return false;
   if (addr === '127.0.0.1' || addr === '::1') return true;
   // A browser on the PC may reach the server through its own LAN address.
@@ -719,8 +731,7 @@ const AUTH_MAX_FAILURES = 10;
 const authFailures = new Map<string, { count: number; resetAt: number }>();
 
 function authRateKey(req: Request, scope: string): string {
-  const ip = (req.socket.remoteAddress || 'unknown').replace(/^::ffff:/, '');
-  return `${scope}:${ip}`;
+  return `${scope}:${clientAddress(req) || 'unknown'}`;
 }
 
 function isAuthRateLimited(req: Request, scope: string): boolean {
@@ -756,7 +767,7 @@ const UPLOAD_MAX_PER_WINDOW = Math.max(10, Number(process.env.LOCALCLOUD_UPLOAD_
 const uploadWindows = new Map<string, { count: number; resetAt: number }>();
 
 function isUploadRateLimited(req: Request): { limited: boolean; retryAfterSec: number } {
-  const ip = (req.socket.remoteAddress || 'unknown').replace(/^::ffff:/, '');
+  const ip = clientAddress(req) || 'unknown';
   const now = Date.now();
   if (uploadWindows.size > 512) {
     for (const [key, value] of uploadWindows) {
@@ -818,6 +829,47 @@ function hasShareUnlock(req: Request, token: string, pinHash: string): boolean {
   if (!Number.isFinite(expiresAt) || expiresAt < Date.now()) return false;
   const expected = signValue(`share:${token}:${expiresAt}:${pinHash}`);
   return safeEqual(signature, expected);
+}
+
+// --- Web session (protects the gallery from other devices on the LAN) ------
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function setSessionCookie(res: Response, db: VaultDatabase): void {
+  const expiresAt = Date.now() + SESSION_TTL_MS;
+  const payload = `session:${expiresAt}:${db.webPasswordHash || ''}`;
+  const value = `${expiresAt}.${signValue(payload)}`;
+  res.setHeader(
+    'Set-Cookie',
+    `lc_session=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
+  );
+}
+
+function hasWebSession(req: Request, db: VaultDatabase): boolean {
+  if (!db.webPasswordHash) return false;
+  const raw = parseCookies(req).lc_session;
+  if (!raw) return false;
+  const dot = raw.indexOf('.');
+  if (dot === -1) return false;
+  const expiresAt = Number(raw.slice(0, dot));
+  const signature = raw.slice(dot + 1);
+  if (!Number.isFinite(expiresAt) || expiresAt < Date.now()) return false;
+  const expected = signValue(`session:${expiresAt}:${db.webPasswordHash}`);
+  return safeEqual(signature, expected);
+}
+
+// Requests that paired phones need before they have a browser session.
+function isPublicApiPath(req: Request): boolean {
+  const p = req.path;
+  if (p === '/api/health') return true;
+  if (p.startsWith('/api/session')) return true;
+  if (p === '/api/sync/handshake') return true;
+  if (p === '/api/sync/manifest') return true;
+  if (p === '/api/pair/ping') return true;
+  if (p === '/api/files/upload' && req.method === 'POST') return true;
+  if (p.startsWith('/api/share/')) return true;
+  // /api/vault is handled separately: unauthenticated clients only get the user list.
+  if (p === '/api/vault' && req.method === 'GET') return true;
+  return false;
 }
 
 function recordPeerFromRequest(
@@ -1173,8 +1225,94 @@ async function startServer() {
 
   const app = express();
 
+  // Protect gallery data from other devices on the LAN. Paired phones use the
+  // public sync endpoints, while browsers must log in with the web password.
+  app.use((req: Request, res: Response, next) => {
+    if (!req.path.startsWith('/api/')) return next();
+    if (isPublicApiPath(req)) return next();
+    const db = readDb();
+    if (isLoopbackRequest(req) || hasWebSession(req, db)) return next();
+    res.status(401).json({ error: 'Authentication required.', code: 'auth_required' });
+  });
+
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ status: 'ok', service: 'localcloud' });
+  });
+
+  app.get('/api/session', (req: Request, res: Response) => {
+    const db = readDb();
+    res.json({
+      authenticated: isLoopbackRequest(req) || hasWebSession(req, db),
+      hasPassword: Boolean(db.webPasswordHash),
+      host: isLoopbackRequest(req),
+    });
+  });
+
+  app.post('/api/session/login', express.json(), (req: Request, res: Response) => {
+    if (isAuthRateLimited(req, 'session')) {
+      res.status(429).json({ error: 'Слишком много попыток. Повторите позже.' });
+      return;
+    }
+    const db = readDb();
+    if (!db.webPasswordHash) {
+      res.status(400).json({ error: 'Пароль веб-доступа не установлен.' });
+      return;
+    }
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!verifyPinHash(password, db.webPasswordHash)) {
+      noteAuthFailure(req, 'session');
+      res.status(401).json({ error: 'Неверный пароль.' });
+      return;
+    }
+    clearAuthFailures(req, 'session');
+    setSessionCookie(res, db);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/session/logout', (_req: Request, res: Response) => {
+    res.setHeader('Set-Cookie', 'lc_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
+    res.json({ ok: true });
+  });
+
+  app.post('/api/session/password', express.json(), (req: Request, res: Response) => {
+    if (!requireHostRequest(req, res)) return;
+    const db = readDb();
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (password.length < 6) {
+      res.status(400).json({ error: 'Пароль должен содержать минимум 6 символов.' });
+      return;
+    }
+    if (db.webPasswordHash) {
+      const currentPassword =
+        typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+      if (!verifyPinHash(currentPassword, db.webPasswordHash)) {
+        res.status(403).json({ error: 'Для смены пароля укажите текущий пароль.' });
+        return;
+      }
+    }
+    db.webPasswordHash = hashPin(password);
+    writeDb(db);
+    setSessionCookie(res, db);
+    res.json({ hasPassword: true });
+  });
+
+  app.delete('/api/session/password', express.json(), (req: Request, res: Response) => {
+    if (!requireHostRequest(req, res)) return;
+    const db = readDb();
+    if (!db.webPasswordHash) {
+      res.json({ hasPassword: false });
+      return;
+    }
+    const currentPassword =
+      typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+    if (!verifyPinHash(currentPassword, db.webPasswordHash)) {
+      res.status(403).json({ error: 'Неверный пароль.' });
+      return;
+    }
+    db.webPasswordHash = null;
+    writeDb(db);
+    res.setHeader('Set-Cookie', 'lc_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
+    res.json({ hasPassword: false });
   });
 
   app.get('/api/vault', (req: Request, res: Response) => {
@@ -1185,6 +1323,34 @@ async function startServer() {
       return;
     }
     const currentUser = db.users.find((u) => u.id === activeUserId) || db.users[0];
+    if (!isLoopbackRequest(req) && !hasWebSession(req, db)) {
+      const publicUser = (u: UserProfile): UserProfile => ({ ...u, syncFolderPath: '' });
+      res.json({
+        users: db.users.map(publicUser),
+        activeUserId: currentUser.id,
+        currentUser: publicUser(currentUser),
+        folders: [],
+        albums: [],
+        files: [],
+        stats: {
+          vaultUsedBytes: 0,
+          trashUsedBytes: 0,
+          totalFiles: 0,
+          syncedCount: 0,
+          pendingCount: 0,
+          diskFreeBytes: null,
+          diskTotalBytes: null,
+        },
+        network: null,
+        discoveredDevices: [],
+        syncLogs: [],
+        hasLockedPin: false,
+        authRequired: true,
+        authHasPassword: Boolean(db.webPasswordHash),
+        authIsHost: false,
+      });
+      return;
+    }
     res.json({
       users: db.users,
       activeUserId: currentUser.id,

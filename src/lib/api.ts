@@ -21,6 +21,58 @@ export async function fetchVaultSnapshot(userId?: string): Promise<VaultSnapshot
   return (await res.json()) as VaultSnapshot;
 }
 
+export interface WebSessionInfo {
+  authenticated: boolean;
+  hasPassword: boolean;
+  host: boolean;
+}
+
+export async function fetchWebSession(): Promise<WebSessionInfo> {
+  const res = await fetch('/api/session', { cache: 'no-store' });
+  if (!res.ok) throw new Error('Не удалось проверить сессию.');
+  return (await res.json()) as WebSessionInfo;
+}
+
+export async function loginWeb(password: string): Promise<void> {
+  const res = await fetch('/api/session/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || 'Неверный пароль.');
+  }
+}
+
+export async function logoutWeb(): Promise<void> {
+  await fetch('/api/session/logout', { method: 'POST' });
+}
+
+export async function setWebPassword(password: string, currentPassword?: string): Promise<void> {
+  const res = await fetch('/api/session/password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(currentPassword ? { password, currentPassword } : { password }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || 'Не удалось сохранить пароль.');
+  }
+}
+
+export async function clearWebPassword(currentPassword: string): Promise<void> {
+  const res = await fetch('/api/session/password', {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ currentPassword }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || 'Не удалось отключить пароль.');
+  }
+}
+
 export async function createUser(name: string, syncFolderPath: string): Promise<{ user: UserProfile; activeUserId: string }> {
   const res = await fetch('/api/users', {
     method: 'POST',

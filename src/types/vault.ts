@@ -123,6 +123,9 @@ export interface VaultSnapshot {
   syncSettings: WifiSyncSettings;
   syncLogs: SyncLogEntry[];
   hasLockedPin: boolean;
+  authRequired?: boolean;
+  authHasPassword?: boolean;
+  authIsHost?: boolean;
 }
 
 export interface SharedFilePublicInfo {

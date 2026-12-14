@@ -21,6 +21,7 @@ import type {
 import { downloadZipArchive, testPcHandshake } from '../lib/api';
 import { formatBytes, formatShortDate, pluralizeItems } from '../lib/format';
 import { QrCodeBlock } from './QrCodeBlock';
+import { WebAccessPanel } from './WebAccessPanel';
 
 interface SyncSettingsPanelProps {
   currentUser: UserProfile;
@@ -178,6 +179,8 @@ export function SyncSettingsPanel({
           </button>
         </div>
       </section>
+
+      <WebAccessPanel />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Персональная папка синхронизации пользователя */}

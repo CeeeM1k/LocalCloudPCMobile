@@ -66,6 +66,7 @@ import {
 } from './lib/format';
 import { listOfflineRecords, pinFileOffline, unpinFileOffline } from './lib/offlineCache';
 import { CollectionsView } from './components/CollectionsView';
+import { LoginScreen } from './components/LoginScreen';
 import { MemoriesStrip, MemoryViewerModal, type MemoryCollection } from './components/MemoriesStrip';
 import { PairDeviceModal } from './components/PairDeviceModal';
 import { PhotoLightboxModal } from './components/PhotoLightboxModal';
@@ -575,6 +576,16 @@ export default function App() {
           window.history.replaceState({}, '', '/');
           setShareToken(null);
         }}
+      />
+    );
+  }
+
+  if (snapshot?.authRequired) {
+    return (
+      <LoginScreen
+        hasPassword={Boolean(snapshot.authHasPassword)}
+        host={Boolean(snapshot.authIsHost)}
+        onAuthenticated={() => refreshVault(selectedUserId)}
       />
     );
   }

@@ -301,7 +301,84 @@ test('LocalCloud Multi-User Sync, Folder Switching & Network Discovery', async (
     assert.equal(delRes.status, 200);
   });
 
-  await t.test('9. Cleanup test probe file & restore default user state', async () => {
+  await t.test('9. Security: LAN visitors need the web password to read the gallery', async () => {
+    const remote = (path, init = {}) => {
+      const headers = { ...(init.headers || {}), 'X-Test-Remote-Addr': '192.168.1.99' };
+      return fetch(`${BASE_URL}${path}`, { ...init, headers });
+    };
+
+    const hostVault = await (await fetch(`${BASE_URL}/api/vault?userId=usr-1`)).json();
+    const privateFileId = hostVault.files[0]?.id;
+    assert.ok(privateFileId, 'host gallery must have at least one file');
+
+    // Without a password configured, LAN browsing is closed (not silently public).
+    const anonVault = await remote('/api/vault?userId=usr-1');
+    assert.equal(anonVault.status, 200);
+    const anonBody = await anonVault.json();
+    assert.equal(anonBody.authRequired, true);
+    assert.equal(anonBody.authHasPassword, false);
+    assert.deepEqual(anonBody.files, []);
+    assert.equal(anonBody.currentUser.syncFolderPath, '');
+
+    assert.equal((await remote(`/api/files/${privateFileId}/content`)).status, 401);
+    assert.equal((await remote('/api/android-project.zip')).status, 401);
+
+    // Enable the web password from the host.
+    const setPass = await fetch(`${BASE_URL}/api/session/password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: 'test-web-pass' }),
+    });
+    assert.equal(setPass.status, 200);
+
+    const sessionInfo = await (await remote('/api/session')).json();
+    assert.equal(sessionInfo.authenticated, false);
+    assert.equal(sessionInfo.hasPassword, true);
+    assert.equal(sessionInfo.host, false);
+
+    const wrongLogin = await remote('/api/session/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: 'wrong-pass' }),
+    });
+    assert.equal(wrongLogin.status, 401);
+
+    const login = await remote('/api/session/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: 'test-web-pass' }),
+    });
+    assert.equal(login.status, 200);
+    const sessionCookie = (login.headers.getSetCookie?.() || []).find((c) =>
+      c.startsWith('lc_session='),
+    );
+    assert.ok(sessionCookie, 'login must issue a session cookie');
+    const cookie = sessionCookie.split(';')[0];
+
+    const authedVault = await remote('/api/vault?userId=usr-1', { headers: { Cookie: cookie } });
+    assert.equal(authedVault.status, 200);
+    const authedBody = await authedVault.json();
+    assert.equal(authedBody.authRequired, undefined);
+    assert.ok(authedBody.files.some((f) => f.id === privateFileId));
+
+    // Even authenticated LAN clients stay out of admin/destructive routes.
+    const remoteSwitch = await remote('/api/users/switch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ userId: 'usr-2' }),
+    });
+    assert.equal(remoteSwitch.status, 403);
+
+    // Host can still disable the password.
+    const clearPass = await fetch(`${BASE_URL}/api/session/password`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ currentPassword: 'test-web-pass' }),
+    });
+    assert.equal(clearPass.status, 200);
+  });
+
+  await t.test('10. Cleanup test probe file & restore default user state', async () => {
     if (uploadedFileId) {
       const delRes = await fetch(`${BASE_URL}/api/files/${uploadedFileId}?permanent=true`, {
         method: 'DELETE',
