@@ -44,7 +44,8 @@ data class DevicePhoto(
     val displayName: String,
     val dateGroup: String,
     val syncedToPc: Boolean,
-    val folder: String
+    val folder: String,
+    val labels: List<String> = emptyList()
 )
 
 data class MemoryHighlight(
@@ -191,7 +192,7 @@ fun PhotosTimelineScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = "Selected",
+                            contentDescription = "Выбрано",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
                                 .size(22.dp)

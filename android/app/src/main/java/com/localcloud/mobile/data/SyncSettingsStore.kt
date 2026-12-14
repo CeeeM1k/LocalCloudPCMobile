@@ -18,7 +18,7 @@ data class SyncFolderRule(
 
 data class WifiSyncConfig(
     val enabled: Boolean = true,
-    val pcHostUrl: String = "http://192.168.1.42:3000",
+    val pcHostUrl: String = "",
     val pcDeviceName: String = "PC LocalCloud Host",
     val pairingCode: String = "",
     val discoveryMdns: Boolean = true,
@@ -43,6 +43,12 @@ class SyncSettingsStore(context: Context) {
     private val _config = MutableStateFlow(loadConfig())
     val config: StateFlow<WifiSyncConfig> = _config.asStateFlow()
 
+    init {
+        prefs.registerOnSharedPreferenceChangeListener { _, key ->
+            if (key == "config_json") _config.value = loadConfig()
+        }
+    }
+
     private fun loadConfig(): WifiSyncConfig {
         val raw = prefs.getString("config_json", null) ?: return WifiSyncConfig()
         return try {
@@ -61,7 +67,7 @@ class SyncSettingsStore(context: Context) {
 
             WifiSyncConfig(
                 enabled = obj.optBoolean("enabled", true),
-                pcHostUrl = obj.optString("pcHostUrl", "http://192.168.1.42:3000"),
+                pcHostUrl = obj.optString("pcHostUrl", ""),
                 pcDeviceName = obj.optString("pcDeviceName", "PC LocalCloud Host"),
                 pairingCode = obj.optString("pairingCode", ""),
                 discoveryMdns = obj.optBoolean("discoveryMdns", true),

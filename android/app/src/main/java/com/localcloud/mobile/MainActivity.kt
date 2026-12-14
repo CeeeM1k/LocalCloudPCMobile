@@ -15,19 +15,37 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Collections
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.label.ImageLabeling
+import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
 import com.localcloud.mobile.data.SyncSettingsStore
+import com.localcloud.mobile.sync.LocalCloudApi
 import com.localcloud.mobile.sync.PcDiscoveryManager
 import com.localcloud.mobile.sync.WifiSyncWorker
 import com.localcloud.mobile.ui.*
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -35,11 +53,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent {
-            MaterialTheme {
-                LocalCloudApp()
-            }
-        }
+        setContent { MaterialTheme { LocalCloudApp() } }
     }
 }
 
@@ -49,43 +63,57 @@ fun LocalCloudApp() {
     val context = LocalContext.current
     val settingsStore = remember { SyncSettingsStore(context) }
     val discoveryManager = remember { PcDiscoveryManager(context) }
+    val api = remember { LocalCloudApi() }
     val discoveredHosts by discoveryManager.hosts.collectAsState()
     val config by settingsStore.config.collectAsState()
-
     var currentTab by remember { mutableIntStateOf(0) }
     var photos by remember { mutableStateOf<List<DevicePhoto>>(emptyList()) }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var viewingIndex by remember { mutableStateOf<Int?>(null) }
-
+    var pcConnected by remember { mutableStateOf(false) }
+    var searchText by remember { mutableStateOf("") }
+    var indexing by remember { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) {
-        photos = queryDevicePhotos(context)
-    }
+    ) { photos = queryDevicePhotos(context) }
 
     LaunchedEffect(Unit) {
         discoveryManager.startDiscovery()
         WifiSyncWorker.schedulePeriodic(context, config.wifiOnly, config.chargingOnly)
         val perms = if (Build.VERSION.SDK_INT >= 33) {
             arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
-        } else {
-            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-        }
+        } else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
         permissionLauncher.launch(perms)
     }
+    DisposableEffect(Unit) { onDispose { discoveryManager.stopDiscovery() } }
 
-    DisposableEffect(Unit) {
-        onDispose { discoveryManager.stopDiscovery() }
+    LaunchedEffect(config.pcHostUrl) {
+        pcConnected = config.pcHostUrl.isNotBlank() &&
+            api.handshake(config.pcHostUrl).isSuccess
+    }
+    LaunchedEffect(photos.map { it.id }) {
+        if (photos.isEmpty()) return@LaunchedEffect
+        indexing = true
+        val labeler = ImageLabeling.getClient(ImageLabelerOptions.Builder().setConfidenceThreshold(0.55f).build())
+        try {
+            photos.forEachIndexed { index, photo ->
+                if (photo.labels.isNotEmpty()) return@forEachIndexed
+                val labels = runCatching {
+                    val image = InputImage.fromFilePath(context, photo.uri)
+                    labeler.process(image).await().map { it.text.lowercase(Locale.ROOT) }
+                }.getOrDefault(emptyList())
+                photos = photos.toMutableList().also { it[index] = photo.copy(labels = labels) }
+            }
+        } finally {
+            labeler.close()
+            indexing = false
+        }
     }
 
     if (viewingIndex != null) {
         PhotoViewerScreen(
-            photos = photos,
-            initialIndex = viewingIndex ?: 0,
-            onBack = { viewingIndex = null },
-            onShare = {},
-            onFavorite = {},
-            onDelete = {}
+            photos = photos, initialIndex = viewingIndex ?: 0,
+            onBack = { viewingIndex = null }, onShare = {}, onFavorite = {}, onDelete = {}
         )
         return
     }
@@ -94,78 +122,62 @@ fun LocalCloudApp() {
         topBar = {
             TopAppBar(
                 title = {
-                    Text(
-                        text = if (selectedIds.isNotEmpty()) "${selectedIds.size} selected" else "LocalCloud Photos"
-                    )
+                    Text(if (selectedIds.isNotEmpty()) "Выбрано: ${selectedIds.size}" else "LocalCloud")
                 },
                 actions = {
+                    IconButton(onClick = { currentTab = 3 }) {
+                        Icon(
+                            if (pcConnected && config.lastSyncTimestamp > 0) Icons.Rounded.CloudDone else Icons.Rounded.CloudQueue,
+                            contentDescription = if (pcConnected && config.lastSyncTimestamp > 0) "Синхронизация выполнена" else "Требуется синхронизация с ПК",
+                            tint = if (pcConnected && config.lastSyncTimestamp > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     IconButton(onClick = { WifiSyncWorker.syncNow(context) }) {
-                        Icon(Icons.Rounded.Sync, contentDescription = "Sync now")
+                        Icon(Icons.Rounded.Sync, contentDescription = "Синхронизировать")
                     }
                 }
             )
         },
         bottomBar = {
             NavigationBar {
-                NavigationBarItem(
-                    selected = currentTab == 0,
-                    onClick = { currentTab = 0 },
-                    icon = { Icon(Icons.Rounded.PhotoLibrary, contentDescription = null) },
-                    label = { Text("Photos") }
-                )
-                NavigationBarItem(
-                    selected = currentTab == 1,
-                    onClick = { currentTab = 1 },
-                    icon = { Icon(Icons.Rounded.Collections, contentDescription = null) },
-                    label = { Text("Collections") }
-                )
-                NavigationBarItem(
-                    selected = currentTab == 2,
-                    onClick = { currentTab = 2 },
-                    icon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    label = { Text("Search") }
-                )
-                NavigationBarItem(
-                    selected = currentTab == 3,
-                    onClick = { currentTab = 3 },
-                    icon = { Icon(Icons.Rounded.Sync, contentDescription = null) },
-                    label = { Text("Sync") }
-                )
+                val labels = listOf("Фото", "Коллекции", "Поиск", "Подключение")
+                val icons = listOf(Icons.Rounded.PhotoLibrary, Icons.Rounded.Collections, Icons.Rounded.Search, Icons.Rounded.Sync)
+                labels.forEachIndexed { index, label ->
+                    NavigationBarItem(
+                        selected = currentTab == index,
+                        onClick = { currentTab = index },
+                        icon = { Icon(icons[index], contentDescription = null) },
+                        label = { Text(label) }
+                    )
+                }
             }
         }
-    ) { innerPadding ->
-        Box(modifier = Modifier.padding(innerPadding)) {
-            AnimatedContent(
-                targetState = currentTab,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                label = "tabTransition"
-            ) { tab ->
+    ) { padding ->
+        Box(Modifier.padding(padding)) {
+            AnimatedContent(currentTab, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "tab") { tab ->
                 when (tab) {
                     0 -> PhotosTimelineScreen(
                         photos = photos,
-                        memories = photos.take(3).mapIndexed { idx, p ->
-                            MemoryHighlight("mem-$idx", p.dateGroup, p.folder, p.uri)
-                        },
+                        memories = photos.take(3).mapIndexed { i, p -> MemoryHighlight("mem-$i", p.dateGroup, p.folder, p.uri) },
                         selectedIds = selectedIds,
-                        onToggleSelect = { id ->
-                            selectedIds = if (selectedIds.contains(id)) selectedIds - id else selectedIds + id
-                        },
-                        onOpenPhoto = { photo ->
-                            viewingIndex = photos.indexOfFirst { it.id == photo.id }.coerceAtLeast(0)
-                        },
-                        onOpenMemory = { mem ->
-                            viewingIndex = photos.indexOfFirst { it.uri == mem.coverUri }.coerceAtLeast(0)
-                        }
+                        onToggleSelect = { id -> selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id },
+                        onOpenPhoto = { photo -> viewingIndex = photos.indexOfFirst { it.id == photo.id }.coerceAtLeast(0) },
+                        onOpenMemory = { memory -> viewingIndex = photos.indexOfFirst { it.uri == memory.coverUri }.coerceAtLeast(0) }
                     )
-                    3 -> SyncSettingsScreen(
-                        settingsStore = settingsStore,
-                        discoveredHosts = discoveredHosts,
-                        onSyncNow = { WifiSyncWorker.syncNow(context) }
+                    1 -> CollectionsScreen(
+                        photos = photos,
+                        onOpen = { photo -> viewingIndex = photos.indexOfFirst { it.id == photo.id }.coerceAtLeast(0) }
+                    )
+                    2 -> SearchScreen(
+                        photos = photos, query = searchText, onQueryChange = { searchText = it },
+                        indexing = indexing,
+                        onOpen = { photo -> viewingIndex = photos.indexOfFirst { it.id == photo.id }.coerceAtLeast(0) }
                     )
                     else -> SyncSettingsScreen(
                         settingsStore = settingsStore,
                         discoveredHosts = discoveredHosts,
-                        onSyncNow = { WifiSyncWorker.syncNow(context) }
+                        onSyncNow = { WifiSyncWorker.syncNow(context) },
+                        onConnectionChanged = { pcConnected = it }
                     )
                 }
             }
@@ -173,9 +185,130 @@ fun LocalCloudApp() {
     }
 }
 
+@Composable
+private fun CollectionsScreen(photos: List<DevicePhoto>, onOpen: (DevicePhoto) -> Unit) {
+    val folders = remember(photos) { photos.groupBy { it.folder.trimEnd('/').substringAfterLast('/').ifBlank { "Другие" } } }
+    var selectedFolder by remember { mutableStateOf<String?>(null) }
+    if (folders.isEmpty()) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Пока нет фотографий") }
+        return
+    }
+    val selectedPhotos = selectedFolder?.let(folders::get)
+    if (selectedFolder != null && selectedPhotos != null) {
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = { selectedFolder = null }) { Text("← Коллекции") }
+                Text(selectedFolder.orEmpty(), style = MaterialTheme.typography.titleMedium)
+            }
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                contentPadding = PaddingValues(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                items(selectedPhotos, key = { it.id }) { photo ->
+                    AsyncImage(
+                        model = photo.uri, contentDescription = photo.displayName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxWidth().aspectRatio(1f)
+                            .clip(RoundedCornerShape(4.dp)).clickable { onOpen(photo) }
+                    )
+                }
+            }
+        }
+        return
+    }
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(2),
+        contentPadding = PaddingValues(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        items(folders.toList(), key = { it.first }) { (name, folderPhotos) ->
+            Card(onClick = { selectedFolder = name }) {
+                Column {
+                    AsyncImage(
+                        model = folderPhotos.first().uri, contentDescription = name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxWidth().height(132.dp).clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
+                    )
+                    Column(Modifier.padding(12.dp)) {
+                        Text(name.substringAfterLast('/'), style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                        Text("${folderPhotos.size} фото", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchScreen(
+    photos: List<DevicePhoto>,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    indexing: Boolean,
+    onOpen: (DevicePhoto) -> Unit
+) {
+    val terms = remember(query) { query.trim().lowercase(Locale.getDefault()).split(Regex("\\s+")).filter(String::isNotBlank) }
+    val results = remember(photos, terms) {
+        if (terms.isEmpty()) emptyList() else photos.filter { photo ->
+            val searchable = listOf(photo.displayName, photo.folder, photo.dateGroup).plus(photo.labels).joinToString(" ").lowercase(Locale.ROOT)
+            terms.any { term ->
+                val words = when (term) {
+                    "дом", "дома", "здание", "здания" -> listOf("house", "building", "home", "architecture", "дом")
+                    "дорога", "дороги", "улица", "улицы" -> listOf("road", "street", "highway", "path", "дорога")
+                    "машина", "авто", "автомобиль" -> listOf("car", "vehicle", "automobile", "машина")
+                    "море", "вода", "озеро" -> listOf("water", "sea", "ocean", "lake", "море")
+                    "дерево", "деревья", "лес" -> listOf("tree", "forest", "plant", "дерево")
+                    else -> listOf(term)
+                }
+                words.any { searchable.contains(it) }
+            }
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        OutlinedTextField(
+            value = query, onValueChange = onQueryChange, singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            label = { Text("Что ищем? Например: дом, дорога") },
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+            trailingIcon = {
+                if (query.isNotEmpty()) TextButton(onClick = { onQueryChange("") }) { Text("Очистить") }
+            }
+        )
+        if (indexing) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (query.isBlank()) {
+            Text("Поиск по содержимому фото. Индексация выполняется на устройстве.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
+        } else {
+            Text("${results.size} фото", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.labelLarge)
+            if (results.isEmpty() && !indexing) {
+                Text("Совпадений пока нет. Попробуйте другое слово.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(3), modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            items(results, key = { it.id }) { photo ->
+                AsyncImage(
+                    model = photo.uri, contentDescription = photo.displayName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(4.dp))
+                        .clickable { onOpen(photo) }
+                )
+            }
+        }
+    }
+}
+
 private fun queryDevicePhotos(context: android.content.Context): List<DevicePhoto> {
     val result = mutableListOf<DevicePhoto>()
-    val formatter = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
+    val formatter = SimpleDateFormat("d MMMM yyyy", Locale("ru"))
     val projection = arrayOf(
         MediaStore.Images.Media._ID,
         MediaStore.Images.Media.DISPLAY_NAME,
@@ -183,10 +316,7 @@ private fun queryDevicePhotos(context: android.content.Context): List<DevicePhot
         MediaStore.Images.Media.RELATIVE_PATH
     )
     context.contentResolver.query(
-        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-        projection,
-        null,
-        null,
+        MediaStore.Images.Media.EXTERNAL_CONTENT_URI, projection, null, null,
         "${MediaStore.Images.Media.DATE_TAKEN} DESC"
     )?.use { cursor ->
         val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
@@ -196,13 +326,12 @@ private fun queryDevicePhotos(context: android.content.Context): List<DevicePhot
         while (cursor.moveToNext()) {
             val id = cursor.getLong(idCol)
             val taken = cursor.getLong(dateCol)
-            val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
             result.add(
                 DevicePhoto(
                     id = id,
-                    uri = uri,
-                    displayName = cursor.getString(nameCol) ?: "Photo",
-                    dateGroup = if (taken > 0) formatter.format(Date(taken)) else "Recent",
+                    uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id),
+                    displayName = cursor.getString(nameCol) ?: "Фото",
+                    dateGroup = if (taken > 0) formatter.format(Date(taken)) else "Недавние",
                     syncedToPc = false,
                     folder = cursor.getString(pathCol) ?: "DCIM/Camera"
                 )

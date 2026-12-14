@@ -3,11 +3,19 @@ package com.localcloud.mobile.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.localcloud.mobile.data.ConflictPolicy
 import com.localcloud.mobile.data.SyncSettingsStore
 import com.localcloud.mobile.data.UploadQuality
@@ -19,179 +27,161 @@ import kotlinx.coroutines.launch
 fun SyncSettingsScreen(
     settingsStore: SyncSettingsStore,
     discoveredHosts: List<DiscoveredPcHost>,
-    onSyncNow: () -> Unit
+    onSyncNow: () -> Unit,
+    onConnectionChanged: (Boolean) -> Unit
 ) {
+    val context = LocalContext.current
     val config by settingsStore.config.collectAsState()
     val scope = rememberCoroutineScope()
     val api = remember { LocalCloudApi() }
+    val scanner = remember { GmsBarcodeScanning.getClient(context) }
     var hostInput by remember(config.pcHostUrl) { mutableStateOf(config.pcHostUrl) }
-    var testResult by remember { mutableStateOf<String?>(null) }
+    var connected by remember { mutableStateOf(false) }
+    var connectionMessage by remember { mutableStateOf<String?>(null) }
+    var testing by remember { mutableStateOf(false) }
+
+    fun testAndSave(url: String) {
+        val normalized = url.trim().trimEnd('/')
+        if (!normalized.startsWith("http://") && !normalized.startsWith("https://")) {
+            connectionMessage = "Введите адрес ПК, например http://192.168.1.10:3000"
+            connected = false
+            onConnectionChanged(false)
+            return
+        }
+        hostInput = normalized
+        testing = true
+        scope.launch {
+            val result = api.handshake(normalized)
+            connected = result.isSuccess
+            onConnectionChanged(connected)
+            connectionMessage = result.fold(
+                onSuccess = { "Подключено к компьютеру «${it.pcDeviceName}»" },
+                onFailure = { "Не удалось подключиться. Проверьте сеть и адрес ПК." }
+            )
+            if (result.isSuccess) {
+                settingsStore.update { it.copy(pcHostUrl = normalized, pcDeviceName = result.getOrThrow().pcDeviceName) }
+            }
+            testing = false
+        }
+    }
+
+    LaunchedEffect(config.pcHostUrl) {
+        if (config.pcHostUrl.isNotBlank()) {
+            val result = api.handshake(config.pcHostUrl)
+            connected = result.isSuccess
+            onConnectionChanged(connected)
+            connectionMessage = if (connected) "Компьютер доступен" else "Компьютер не найден в сети"
+        } else {
+            connected = false
+            onConnectionChanged(false)
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Wi-Fi PC Sync", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        text = "Back up photos directly to your PC localcloud app",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            Card(colors = CardDefaults.cardColors(containerColor = if (connected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)) {
+                Row(
+                    Modifier.fillMaxWidth().padding(18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(if (connected) Icons.Rounded.Wifi else Icons.Rounded.WifiOff, contentDescription = null)
+                    Column(Modifier.weight(1f)) {
+                        Text(if (connected) "Компьютер подключён" else "Нет подключения к ПК", style = MaterialTheme.typography.titleMedium)
+                        Text(connectionMessage ?: "Подключите телефон к LocalCloud на компьютере", style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (connected) Icon(Icons.Rounded.CheckCircle, contentDescription = "Подключено")
                 }
-                Switch(
-                    checked = config.enabled,
-                    onCheckedChange = { enabled -> settingsStore.update { it.copy(enabled = enabled) } }
-                )
             }
         }
-
         item {
-            OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("PC Host Connection", style = MaterialTheme.typography.titleMedium)
+            Card {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Подключение к компьютеру", style = MaterialTheme.typography.titleMedium)
+                    Text("Телефон и компьютер должны быть в одной Wi‑Fi сети.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedTextField(
-                        value = hostInput,
-                        onValueChange = { hostInput = it },
-                        label = { Text("PC Server URL") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        value = hostInput, onValueChange = { hostInput = it },
+                        label = { Text("Адрес компьютера") }, placeholder = { Text("http://192.168.1.10:3000") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth()
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = {
-                            settingsStore.update { it.copy(pcHostUrl = hostInput.trim()) }
-                            scope.launch {
-                                testResult = api.handshake(hostInput.trim()).fold(
-                                    onSuccess = { "Connected to ${it.pcDeviceName}" },
-                                    onFailure = { "Reachability failed: ${it.message}" }
-                                )
-                            }
+                        Button(onClick = { testAndSave(hostInput) }, enabled = !testing, modifier = Modifier.weight(1f)) {
+                            if (testing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            else Text("Проверить и сохранить")
+                        }
+                        OutlinedButton(onClick = {
+                            scanner.startScan()
+                                .addOnSuccessListener { barcode ->
+                                    val value = barcode.rawValue.orEmpty()
+                                    if (value.startsWith("http://") || value.startsWith("https://")) testAndSave(value)
+                                    else connectionMessage = "В QR-коде не найден адрес LocalCloud."
+                                }
+                                .addOnFailureListener { connectionMessage = "Не удалось открыть сканер QR-кода." }
                         }) {
-                            Text("Test & Save")
-                        }
-                        OutlinedButton(onClick = onSyncNow) {
-                            Text("Sync Now")
+                            Icon(Icons.Rounded.QrCodeScanner, contentDescription = "Сканировать QR-код")
                         }
                     }
-                    testResult?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    Button(onClick = onSyncNow, enabled = connected, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Rounded.Sync, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Синхронизировать сейчас")
                     }
                 }
             }
         }
-
         if (discoveredHosts.isNotEmpty()) {
-            item {
-                Text("Discovered on Wi-Fi (_localcloud._tcp)", style = MaterialTheme.typography.titleSmall)
-            }
+            item { Text("Компьютеры в этой сети", style = MaterialTheme.typography.titleMedium) }
             items(discoveredHosts) { host ->
-                ListItem(
-                    headlineContent = { Text(host.serviceName) },
-                    supportingContent = { Text(host.baseUrl) },
-                    trailingContent = {
-                        TextButton(onClick = {
-                            hostInput = host.baseUrl
-                            settingsStore.update { it.copy(pcHostUrl = host.baseUrl, pcDeviceName = host.serviceName) }
-                        }) { Text("Use") }
-                    }
-                )
+                Card(onClick = { hostInput = host.baseUrl; testAndSave(host.baseUrl) }) {
+                    ListItem(
+                        headlineContent = { Text(host.serviceName) },
+                        supportingContent = { Text(host.baseUrl) },
+                        trailingContent = { TextButton(onClick = { hostInput = host.baseUrl; testAndSave(host.baseUrl) }) { Text("Подключить") } }
+                    )
+                }
             }
         }
-
         item {
-            OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Transfer & Battery Rules", style = MaterialTheme.typography.titleMedium)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Sync on Wi-Fi only")
-                        Switch(
-                            checked = config.wifiOnly,
-                            onCheckedChange = { v -> settingsStore.update { it.copy(wifiOnly = v) } }
-                        )
+            Card {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Автоматическая синхронизация", style = MaterialTheme.typography.titleMedium)
+                    SettingSwitch("Включить синхронизацию", config.enabled) { settingsStore.update { c -> c.copy(enabled = it) } }
+                    SettingSwitch("Только через Wi‑Fi", config.wifiOnly) { settingsStore.update { c -> c.copy(wifiOnly = it) } }
+                    SettingSwitch("Только при зарядке", config.chargingOnly) { settingsStore.update { c -> c.copy(chargingOnly = it) } }
+                    SettingSwitch("Сохранять оригинальное качество", config.uploadQuality == UploadQuality.ORIGINAL) {
+                        settingsStore.update { c -> c.copy(uploadQuality = if (it) UploadQuality.ORIGINAL else UploadQuality.STORAGE_SAVER) }
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Only while charging")
-                        Switch(
-                            checked = config.chargingOnly,
-                            onCheckedChange = { v -> settingsStore.update { it.copy(chargingOnly = v) } }
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Original Quality")
-                        Switch(
-                            checked = config.uploadQuality == UploadQuality.ORIGINAL,
-                            onCheckedChange = { orig ->
-                                settingsStore.update {
-                                    it.copy(uploadQuality = if (orig) UploadQuality.ORIGINAL else UploadQuality.STORAGE_SAVER)
-                                }
-                            }
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Skip duplicates (SHA-256)")
-                        Switch(
-                            checked = config.conflictPolicy == ConflictPolicy.SKIP_HASH,
-                            onCheckedChange = { skip ->
-                                settingsStore.update {
-                                    it.copy(conflictPolicy = if (skip) ConflictPolicy.SKIP_HASH else ConflictPolicy.KEEP_BOTH)
-                                }
-                            }
-                        )
+                    SettingSwitch("Пропускать дубликаты", config.conflictPolicy == ConflictPolicy.SKIP_HASH) {
+                        settingsStore.update { c -> c.copy(conflictPolicy = if (it) ConflictPolicy.SKIP_HASH else ConflictPolicy.KEEP_BOTH) }
                     }
                 }
             }
         }
-
         item {
-            Text("Device Folders", style = MaterialTheme.typography.titleMedium)
-        }
-
-        items(config.syncFolders) { folder ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(folder.label, style = MaterialTheme.typography.bodyLarge)
-                    Text(folder.path, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Switch(
-                    checked = folder.enabled,
-                    onCheckedChange = { enabled ->
-                        settingsStore.update { current ->
-                            current.copy(
-                                syncFolders = current.syncFolders.map {
-                                    if (it.path == folder.path) it.copy(enabled = enabled) else it
-                                }
-                            )
+            Card {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Папки телефона", style = MaterialTheme.typography.titleMedium)
+                    config.syncFolders.forEach { folder ->
+                        SettingSwitch(folder.label, folder.enabled) { enabled ->
+                            settingsStore.update { current ->
+                                current.copy(syncFolders = current.syncFolders.map { if (it.path == folder.path) it.copy(enabled = enabled) else it })
+                            }
                         }
                     }
-                )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun SettingSwitch(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
