@@ -50,12 +50,11 @@ export function SharedView({ token, onExitShare }: SharedViewProps) {
   useEffect(() => {
     if (!info || !unlocked) return;
     if (!isTextEditable(info.mimeType, info.name)) return;
-    const qs = pin ? `?pin=${encodeURIComponent(pin)}` : '';
-    fetch(`/api/share/${encodeURIComponent(token)}/content${qs}`)
+    fetch(`/api/share/${encodeURIComponent(token)}/content`)
       .then((r) => (r.ok ? r.text() : ''))
       .then((txt) => setTextPreview(txt))
       .catch(() => setTextPreview(null));
-  }, [info, unlocked, token, pin]);
+  }, [info, unlocked, token]);
 
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -68,12 +67,8 @@ export function SharedView({ token, onExitShare }: SharedViewProps) {
     }
   };
 
-  const contentUrl = `/api/share/${encodeURIComponent(token)}/content${
-    pin ? `?pin=${encodeURIComponent(pin)}` : ''
-  }`;
-  const downloadUrl = `/api/share/${encodeURIComponent(token)}/content?download=1${
-    pin ? `&pin=${encodeURIComponent(pin)}` : ''
-  }`;
+  const contentUrl = `/api/share/${encodeURIComponent(token)}/content`;
+  const downloadUrl = `/api/share/${encodeURIComponent(token)}/content?download=1`;
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">

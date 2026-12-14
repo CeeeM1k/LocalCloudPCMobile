@@ -6,3 +6,6 @@ coverage/
 *.log
 .env*
 !.env.example
+vault-data/
+desktop/server.cjs
+desktop/dist-exe/

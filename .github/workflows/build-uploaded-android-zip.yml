@@ -33,6 +33,11 @@ jobs:
           unzip -q "LocalCloudMobile-Android (2).zip" -d build-input
           test -f "build-input/LocalCloudMobile-Android/settings.gradle.kts"
 
+      - name: Patch Kotlin Result type
+        run: >
+          python3 .github/scripts/fix_android_result_type.py
+          build-input/LocalCloudMobile-Android/app/src/main/java/com/localcloud/mobile/sync/WifiSyncWorker.kt
+
       - name: Build debug APK
         run: gradle -p build-input/LocalCloudMobile-Android assembleDebug
 

@@ -6,6 +6,33 @@ on:
     branches: [ main ]
 
 jobs:
+  test-server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm ci
+      - name: Build web bundle
+        run: npm run build
+      - name: Run API tests
+        env:
+          NODE_ENV: production
+          PORT: '3000'
+        run: |
+          export LOCALCLOUD_DATA_DIR="$(mktemp -d)"
+          node --import tsx server.ts &
+          SERVER_PID=$!
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3000/api/health >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:3000/api/health
+          TEST_BASE_URL=http://127.0.0.1:3000 node --test tests/sync.test.mjs
+          kill $SERVER_PID
+
   build-android-apk:
     runs-on: ubuntu-latest
     steps:
@@ -34,12 +61,13 @@ jobs:
           node-version: 22
       - name: Build Web Bundle
         run: |
-          npm install
+          npm ci
+          npm run typecheck
           npm run build
       - name: Build Windows EXE
         working-directory: desktop
         run: |
-          npm install
+          npm ci
           npm run dist:win
       - uses: actions/upload-artifact@v4
         with:

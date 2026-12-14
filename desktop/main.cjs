@@ -1,6 +1,7 @@
 const { app, BrowserWindow, Menu, Tray, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
+const http = require('node:http');
 const { spawn } = require('node:child_process');
 const { Bonjour } = require('bonjour-service');
 
@@ -53,6 +54,32 @@ function startLocalServer() {
   });
 }
 
+function waitForServer(retries = 80) {
+  return new Promise((resolve) => {
+    const attempt = (left) => {
+      const request = http.get(
+        { host: '127.0.0.1', port: PORT, path: '/api/health', timeout: 1500 },
+        (response) => {
+          response.resume();
+          if (response.statusCode === 200) {
+            resolve(true);
+          } else if (left <= 1) {
+            resolve(false);
+          } else {
+            setTimeout(() => attempt(left - 1), 300);
+          }
+        },
+      );
+      request.on('timeout', () => request.destroy());
+      request.on('error', () => {
+        if (left <= 1) resolve(false);
+        else setTimeout(() => attempt(left - 1), 300);
+      });
+    };
+    attempt(retries);
+  });
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -66,10 +93,6 @@ function createWindow() {
     },
   });
 
-  setTimeout(() => {
-    mainWindow.loadURL(`http://127.0.0.1:${PORT}`);
-  }, 900);
-
   mainWindow.on('close', (e) => {
     if (!app.isQuitting) {
       e.preventDefault();
@@ -78,9 +101,23 @@ function createWindow() {
   });
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   startLocalServer();
   createWindow();
+
+  const ready = await waitForServer();
+  if (ready) {
+    mainWindow.loadURL(`http://127.0.0.1:${PORT}`);
+  } else {
+    const message = encodeURIComponent(
+      '<html><body style="font-family:sans-serif;padding:32px">' +
+        '<h2>LocalCloud не запустился</h2>' +
+        '<p>Сервер не ответил на 127.0.0.1:' + PORT + '.</p>' +
+        '<p>Закройте приложение и запустите его снова. Если порт занят другой программой, ' +
+        'освободите его или перезагрузите компьютер.</p></body></html>',
+    );
+    mainWindow.loadURL(`data:text/html;charset=utf-8,${message}`);
+  }
 
   const contextMenu = Menu.buildFromTemplate([
     { label: 'Open LocalCloud', click: () => mainWindow?.show() },

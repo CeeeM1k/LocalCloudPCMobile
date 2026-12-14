@@ -165,8 +165,30 @@ function sanitizeFolderName(raw: string): string {
   return cleaned.length > 0 ? cleaned.slice(0, 80) : 'New Collection';
 }
 
-function hashPin(pin: string): string {
+function legacyHashPin(pin: string): string {
   return crypto.createHash('sha256').update(`localcloud:${pin}`).digest('hex');
+}
+
+// Salted scrypt for new PINs; legacy unsalted SHA-256 hashes still verify.
+function hashPin(pin: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(pin, salt, 32).toString('hex');
+  return `scrypt$${salt}$${hash}`;
+}
+
+function verifyPinHash(pin: string, stored: string | null | undefined): boolean {
+  if (!pin || !stored) return false;
+  if (stored.startsWith('scrypt$')) {
+    const [, salt, hash] = stored.split('$');
+    if (!salt || !hash) return false;
+    try {
+      const derived = crypto.scryptSync(pin, salt, 32).toString('hex');
+      return safeEqual(derived, hash);
+    } catch {
+      return false;
+    }
+  }
+  return safeEqual(legacyHashPin(pin), stored);
 }
 
 function sha256Buffer(buf: Buffer): string {
@@ -573,6 +595,7 @@ function mirrorFileToUserSyncFolder(
     // On Linux, ignore Windows drive strings like C:\... unless actually valid local path
     if (process.platform !== 'win32' && /^[A-Za-z]:[\\/]/.test(trimmed)) return;
     const resolved = path.resolve(trimmed);
+    if (!isAllowedSyncFolderPath(resolved)) return;
     ensureDir(resolved);
     fs.writeFileSync(path.join(resolved, sanitizeFileName(fileName)), data);
   } catch {
@@ -581,15 +604,220 @@ function mirrorFileToUserSyncFolder(
 }
 
 function resolveUserId(db: VaultDatabase, req: Request): string {
-  const candidate =
+  const explicit =
     (typeof req.query.userId === 'string' && req.query.userId) ||
     req.header('X-User-Id') ||
     (typeof req.body?.userId === 'string' && req.body.userId) ||
-    db.activeUserId;
-  if (candidate && db.users.some((u) => u.id === candidate)) {
-    return candidate;
+    '';
+  if (explicit) {
+    // Never silently act as somebody else: an unknown explicit id resolves to nobody.
+    return db.users.some((u) => u.id === explicit) ? explicit : '';
+  }
+  if (db.activeUserId && db.users.some((u) => u.id === db.activeUserId)) {
+    return db.activeUserId;
   }
   return db.users[0]?.id || 'usr-1';
+}
+
+// --- Host trust & access helpers -------------------------------------------
+// The PC that runs the server is the control plane. Read-only sync endpoints and
+// uploads stay available on the LAN, while destructive/admin actions are only
+// accepted from the loopback interface (the desktop app / local browser).
+function isLoopbackRequest(req: Request): boolean {
+  const addr = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  if (!addr) return false;
+  if (addr === '127.0.0.1' || addr === '::1') return true;
+  // A browser on the PC may reach the server through its own LAN address.
+  for (const netList of Object.values(os.networkInterfaces())) {
+    if (!netList) continue;
+    for (const iface of netList) {
+      if (iface.address === addr) return true;
+    }
+  }
+  return false;
+}
+
+function requireHostRequest(req: Request, res: Response): boolean {
+  if (isLoopbackRequest(req)) return true;
+  res.status(403).json({ error: 'This action is only allowed from the PC host.' });
+  return false;
+}
+
+function normalizeForCompare(p: string): string {
+  const resolved = path.resolve(p);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function isPathInside(parent: string, child: string): boolean {
+  const rel = path.relative(normalizeForCompare(parent), normalizeForCompare(child));
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+function isAllowedSyncFolderPath(raw: string): boolean {
+  if (process.env.LOCALCLOUD_ALLOW_CUSTOM_SYNC_PATHS === '1') return true;
+  return isPathInside(SYNC_FOLDERS_ROOT, raw);
+}
+
+function validateSyncFolderPath(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  const resolved = path.resolve(raw.trim());
+  if (!isAllowedSyncFolderPath(resolved)) return null;
+  return resolved;
+}
+
+function fileDiskPath(file: StoredFile): string {
+  return path.join(FILES_DIR, path.basename(file.diskName));
+}
+
+let authSecretCache: string | null = null;
+function authSecret(): string {
+  if (authSecretCache) return authSecretCache;
+  ensureDir(VAULT_ROOT);
+  const secretPath = path.join(VAULT_ROOT, '.auth-secret');
+  try {
+    const existing = fs.readFileSync(secretPath, 'utf8').trim();
+    if (existing) {
+      authSecretCache = existing;
+      return existing;
+    }
+  } catch {
+    // First run: generate below.
+  }
+  authSecretCache = crypto.randomBytes(32).toString('hex');
+  fs.writeFileSync(secretPath, authSecretCache, { mode: 0o600 });
+  return authSecretCache;
+}
+
+function signValue(value: string): string {
+  return crypto.createHmac('sha256', authSecret()).update(value).digest('hex');
+}
+
+function parseCookies(req: Request): Record<string, string> {
+  const result: Record<string, string> = {};
+  const raw = req.headers.cookie;
+  if (!raw) return result;
+  for (const part of raw.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    const key = part.slice(0, eq).trim();
+    if (!key) continue;
+    result[key] = decodeURIComponent(part.slice(eq + 1).trim());
+  }
+  return result;
+}
+
+function safeEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+const LOCK_TTL_MS = 30 * 60 * 1000;
+const AUTH_WINDOW_MS = 10 * 60 * 1000;
+const AUTH_MAX_FAILURES = 10;
+const authFailures = new Map<string, { count: number; resetAt: number }>();
+
+function authRateKey(req: Request, scope: string): string {
+  const ip = (req.socket.remoteAddress || 'unknown').replace(/^::ffff:/, '');
+  return `${scope}:${ip}`;
+}
+
+function isAuthRateLimited(req: Request, scope: string): boolean {
+  const key = authRateKey(req, scope);
+  const entry = authFailures.get(key);
+  if (!entry) return false;
+  if (entry.resetAt <= Date.now()) {
+    authFailures.delete(key);
+    return false;
+  }
+  return entry.count >= AUTH_MAX_FAILURES;
+}
+
+function noteAuthFailure(req: Request, scope: string): void {
+  const key = authRateKey(req, scope);
+  const now = Date.now();
+  const entry = authFailures.get(key);
+  if (!entry || entry.resetAt <= now) {
+    authFailures.set(key, { count: 1, resetAt: now + AUTH_WINDOW_MS });
+    return;
+  }
+  entry.count += 1;
+}
+
+function clearAuthFailures(req: Request, scope: string): void {
+  authFailures.delete(authRateKey(req, scope));
+}
+
+// Smooth per-IP upload limiter: stops runaway sync loops without throttling a
+// normal photo burst (override with LOCALCLOUD_UPLOAD_RATE_LIMIT).
+const UPLOAD_WINDOW_MS = 60 * 1000;
+const UPLOAD_MAX_PER_WINDOW = Math.max(10, Number(process.env.LOCALCLOUD_UPLOAD_RATE_LIMIT) || 600);
+const uploadWindows = new Map<string, { count: number; resetAt: number }>();
+
+function isUploadRateLimited(req: Request): { limited: boolean; retryAfterSec: number } {
+  const ip = (req.socket.remoteAddress || 'unknown').replace(/^::ffff:/, '');
+  const now = Date.now();
+  if (uploadWindows.size > 512) {
+    for (const [key, value] of uploadWindows) {
+      if (value.resetAt <= now) uploadWindows.delete(key);
+    }
+  }
+  const entry = uploadWindows.get(ip);
+  if (!entry || entry.resetAt <= now) {
+    uploadWindows.set(ip, { count: 1, resetAt: now + UPLOAD_WINDOW_MS });
+    return { limited: false, retryAfterSec: 0 };
+  }
+  entry.count += 1;
+  if (entry.count > UPLOAD_MAX_PER_WINDOW) {
+    return { limited: true, retryAfterSec: Math.ceil((entry.resetAt - now) / 1000) };
+  }
+  return { limited: false, retryAfterSec: 0 };
+}
+
+function setLockedUnlockCookie(res: Response, db: VaultDatabase): void {
+  const expiresAt = Date.now() + LOCK_TTL_MS;
+  const payload = `locked:${expiresAt}:${db.lockedPinHash || ''}`;
+  const value = `${expiresAt}.${signValue(payload)}`;
+  res.setHeader(
+    'Set-Cookie',
+    `lc_locked=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(LOCK_TTL_MS / 1000)}`,
+  );
+}
+
+function hasLockedUnlock(req: Request, db: VaultDatabase): boolean {
+  if (!db.lockedPinHash) return true;
+  const raw = parseCookies(req).lc_locked;
+  if (!raw) return false;
+  const dot = raw.indexOf('.');
+  if (dot === -1) return false;
+  const expiresAt = Number(raw.slice(0, dot));
+  const signature = raw.slice(dot + 1);
+  if (!Number.isFinite(expiresAt) || expiresAt < Date.now()) return false;
+  const expected = signValue(`locked:${expiresAt}:${db.lockedPinHash}`);
+  return safeEqual(signature, expected);
+}
+
+function setShareUnlockCookie(res: Response, token: string, pinHash: string): void {
+  const expiresAt = Date.now() + LOCK_TTL_MS;
+  const payload = `share:${token}:${expiresAt}:${pinHash}`;
+  const value = `${expiresAt}.${signValue(payload)}`;
+  res.setHeader(
+    'Set-Cookie',
+    `lc_share_${token}=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(LOCK_TTL_MS / 1000)}`,
+  );
+}
+
+function hasShareUnlock(req: Request, token: string, pinHash: string): boolean {
+  const raw = parseCookies(req)[`lc_share_${token}`];
+  if (!raw) return false;
+  const dot = raw.indexOf('.');
+  if (dot === -1) return false;
+  const expiresAt = Number(raw.slice(0, dot));
+  const signature = raw.slice(dot + 1);
+  if (!Number.isFinite(expiresAt) || expiresAt < Date.now()) return false;
+  const expected = signValue(`share:${token}:${expiresAt}:${pinHash}`);
+  return safeEqual(signature, expected);
 }
 
 function recordPeerFromRequest(
@@ -952,6 +1180,10 @@ async function startServer() {
   app.get('/api/vault', (req: Request, res: Response) => {
     const db = readDb();
     const activeUserId = resolveUserId(db, req);
+    if (!activeUserId) {
+      res.status(404).json({ error: 'Пользователь не найден.' });
+      return;
+    }
     const currentUser = db.users.find((u) => u.id === activeUserId) || db.users[0];
     res.json({
       users: db.users,
@@ -971,6 +1203,7 @@ async function startServer() {
 
   // --- Multi-User Profiles & Per-User Sync Folders ---
   app.post('/api/users', express.json(), (req: Request, res: Response) => {
+    if (!requireHostRequest(req, res)) return;
     const db = readDb();
     const rawName = typeof req.body?.name === 'string' ? sanitizeFolderName(req.body.name) : '';
     if (!rawName) {
@@ -979,10 +1212,15 @@ async function startServer() {
     }
     const id = `usr-${crypto.randomUUID().slice(0, 6)}`;
     const slug = rawName.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '-') || id;
-    const syncFolderPath =
-      typeof req.body?.syncFolderPath === 'string' && req.body.syncFolderPath.trim()
-        ? req.body.syncFolderPath.trim()
-        : defaultSyncFolderForUser(slug);
+    let syncFolderPath = defaultSyncFolderForUser(slug);
+    if (typeof req.body?.syncFolderPath === 'string' && req.body.syncFolderPath.trim()) {
+      const requested = validateSyncFolderPath(req.body.syncFolderPath);
+      if (!requested) {
+        res.status(400).json({ error: 'Папка синхронизации должна находиться внутри vault-data/sync-folders.' });
+        return;
+      }
+      syncFolderPath = requested;
+    }
     const palette = ['#2563eb', '#059669', '#d97706', '#7c3aed', '#db2777'];
     const user: UserProfile = {
       id,
@@ -998,6 +1236,7 @@ async function startServer() {
   });
 
   app.patch('/api/users/:id', express.json(), (req: Request, res: Response) => {
+    // Renaming is allowed from paired phones; changing where files are mirrored is host-only.
     const db = readDb();
     const user = db.users.find((u) => u.id === req.params.id);
     if (!user) {
@@ -1008,13 +1247,20 @@ async function startServer() {
       user.name = sanitizeFolderName(req.body.name);
     }
     if (typeof req.body?.syncFolderPath === 'string' && req.body.syncFolderPath.trim()) {
-      user.syncFolderPath = req.body.syncFolderPath.trim().slice(0, 300);
+      if (!requireHostRequest(req, res)) return;
+      const requested = validateSyncFolderPath(req.body.syncFolderPath);
+      if (!requested) {
+        res.status(400).json({ error: 'Папка синхронизации должна находиться внутри vault-data/sync-folders.' });
+        return;
+      }
+      user.syncFolderPath = requested;
     }
     writeDb(db);
     res.json({ user });
   });
 
   app.post('/api/users/switch', express.json(), (req: Request, res: Response) => {
+    if (!requireHostRequest(req, res)) return;
     const db = readDb();
     const targetId = typeof req.body?.userId === 'string' ? req.body.userId : '';
     const user = db.users.find((u) => u.id === targetId);
@@ -1028,13 +1274,18 @@ async function startServer() {
   });
 
   app.post('/api/users/:id/scan-folder', (req: Request, res: Response) => {
+    if (!requireHostRequest(req, res)) return;
     const db = readDb();
     const user = db.users.find((u) => u.id === req.params.id);
     if (!user) {
       res.status(404).json({ error: 'Пользователь не найден.' });
       return;
     }
-    const targetDir = path.resolve(user.syncFolderPath);
+    const targetDir = validateSyncFolderPath(user.syncFolderPath);
+    if (!targetDir) {
+      res.status(403).json({ error: 'Папка синхронизации находится вне разрешённого каталога.' });
+      return;
+    }
     if (!fs.existsSync(targetDir) || !fs.statSync(targetDir).isDirectory()) {
       res.json({ imported: 0, folderPath: user.syncFolderPath, note: 'Папка сохранена для синхронизации на ПК' });
       return;
@@ -1108,6 +1359,7 @@ async function startServer() {
   });
 
   app.post('/api/network/scan', async (req: Request, res: Response) => {
+    if (!requireHostRequest(req, res)) return;
     const db = readDb();
     recordPeerFromRequest(req, db);
     const devices = await scanLocalNetworkDevices(db);
@@ -1121,6 +1373,10 @@ async function startServer() {
   app.post('/api/pair/ping', express.json(), (req: Request, res: Response) => {
     const db = readDb();
     const userId = resolveUserId(db, req);
+    if (!userId) {
+      res.status(404).json({ error: 'Пользователь не найден.' });
+      return;
+    }
     const deviceName = typeof req.body?.deviceName === 'string' ? req.body.deviceName.trim() : undefined;
     recordPeerFromRequest(req, db, { userId, deviceName });
     broadcastSyncEvent('peer_connected');
@@ -1155,9 +1411,14 @@ async function startServer() {
 
   app.get('/api/sync/handshake', (req: Request, res: Response) => {
     const db = readDb();
+    const resolvedId = resolveUserId(db, req);
+    if (!resolvedId) {
+      res.status(404).json({ error: 'Пользователь не найден.', code: 'unknown_user' });
+      return;
+    }
     recordPeerFromRequest(req, db, { platform: 'android' });
     const network = getNetworkInfo();
-    const activeUser = db.users.find((u) => u.id === resolveUserId(db, req)) || db.users[0];
+    const activeUser = db.users.find((u) => u.id === resolvedId) || db.users[0];
     res.json({
       service: 'localcloud',
       protocol: 'wifi-sync-v2',
@@ -1175,6 +1436,10 @@ async function startServer() {
   app.get('/api/sync/manifest', (req: Request, res: Response) => {
     const db = readDb();
     const ownerId = resolveUserId(db, req);
+    if (!ownerId) {
+      res.status(404).json({ error: 'Пользователь не найден.' });
+      return;
+    }
     recordPeerFromRequest(req, db, { userId: ownerId });
     res.json({
       userId: ownerId,
@@ -1191,12 +1456,14 @@ async function startServer() {
     });
   });
 
-  app.get('/api/sync/settings', (_req: Request, res: Response) => {
+  app.get('/api/sync/settings', (req: Request, res: Response) => {
+    if (!requireHostRequest(req, res)) return;
     const db = readDb();
     res.json({ syncSettings: db.syncSettings });
   });
 
   app.put('/api/sync/settings', express.json(), (req: Request, res: Response) => {
+    if (!requireHostRequest(req, res)) return;
     const db = readDb();
     const incoming = req.body as Partial<WifiSyncSettings>;
     db.syncSettings = {
@@ -1214,6 +1481,7 @@ async function startServer() {
   });
 
   app.post('/api/sync/run', (req: Request, res: Response) => {
+    if (!requireHostRequest(req, res)) return;
     const db = readDb();
     const ownerId = resolveUserId(db, req);
     const now = new Date().toISOString();
@@ -1252,6 +1520,7 @@ async function startServer() {
 
   // --- Albums CRUD ---
   app.post('/api/albums', express.json(), (req: Request, res: Response) => {
+    if (!requireHostRequest(req, res)) return;
     const name = typeof req.body?.name === 'string' ? sanitizeFolderName(req.body.name) : '';
     const fileIds = Array.isArray(req.body?.fileIds) ? (req.body.fileIds as string[]) : [];
     if (!name) {
@@ -1278,8 +1547,10 @@ async function startServer() {
   });
 
   app.patch('/api/albums/:id', express.json(), (req: Request, res: Response) => {
+    if (!requireHostRequest(req, res)) return;
     const db = readDb();
-    const album = db.albums.find((a) => a.id === req.params.id);
+    const ownerId = resolveUserId(db, req);
+    const album = db.albums.find((a) => a.id === req.params.id && a.ownerId === ownerId);
     if (!album) {
       res.status(404).json({ error: 'Альбом не найден.' });
       return;
@@ -1288,14 +1559,14 @@ async function startServer() {
       album.name = sanitizeFolderName(req.body.name);
     }
     if (typeof req.body?.addFileId === 'string') {
-      const f = db.files.find((item) => item.id === req.body.addFileId);
+      const f = db.files.find((item) => item.id === req.body.addFileId && item.ownerId === ownerId);
       if (f && !f.albumIds.includes(album.id)) {
         f.albumIds.push(album.id);
         if (!album.coverFileId) album.coverFileId = f.id;
       }
     }
     if (typeof req.body?.removeFileId === 'string') {
-      const f = db.files.find((item) => item.id === req.body.removeFileId);
+      const f = db.files.find((item) => item.id === req.body.removeFileId && item.ownerId === ownerId);
       if (f) {
         f.albumIds = f.albumIds.filter((id) => id !== album.id);
       }
@@ -1305,8 +1576,10 @@ async function startServer() {
   });
 
   app.delete('/api/albums/:id', (req: Request, res: Response) => {
+    if (!requireHostRequest(req, res)) return;
     const db = readDb();
-    const idx = db.albums.findIndex((a) => a.id === req.params.id);
+    const ownerId = resolveUserId(db, req);
+    const idx = db.albums.findIndex((a) => a.id === req.params.id && a.ownerId === ownerId);
     if (idx === -1) {
       res.status(404).json({ error: 'Альбом не найден.' });
       return;
@@ -1321,33 +1594,68 @@ async function startServer() {
 
   // --- Locked Folder PIN ---
   app.post('/api/locked/pin', express.json(), (req: Request, res: Response) => {
+    if (!requireHostRequest(req, res)) return;
     const db = readDb();
     const pin = typeof req.body?.pin === 'string' ? req.body.pin.trim() : '';
     if (pin.length < 4) {
       res.status(400).json({ error: 'PIN-код должен содержать минимум 4 цифры.' });
       return;
     }
+    if (db.lockedPinHash) {
+      const currentPin = typeof req.body?.currentPin === 'string' ? req.body.currentPin.trim() : '';
+      if (!currentPin || !verifyPinHash(currentPin, db.lockedPinHash)) {
+        res.status(403).json({ error: 'Для смены PIN-кода укажите текущий PIN.' });
+        return;
+      }
+    }
     db.lockedPinHash = hashPin(pin);
     writeDb(db);
+    setLockedUnlockCookie(res, db);
     res.json({ hasLockedPin: true });
   });
 
   app.post('/api/locked/verify', express.json(), (req: Request, res: Response) => {
+    if (isAuthRateLimited(req, 'locked')) {
+      res.status(429).json({ error: 'Слишком много попыток. Повторите через несколько минут.' });
+      return;
+    }
     const db = readDb();
     if (!db.lockedPinHash) {
       res.json({ verified: true });
       return;
     }
     const pin = typeof req.body?.pin === 'string' ? req.body.pin.trim() : '';
-    if (hashPin(pin) !== db.lockedPinHash) {
+    if (!verifyPinHash(pin, db.lockedPinHash)) {
+      noteAuthFailure(req, 'locked');
       res.status(403).json({ error: 'Неверный PIN-код.' });
       return;
     }
+    clearAuthFailures(req, 'locked');
+    setLockedUnlockCookie(res, db);
     res.json({ verified: true });
+  });
+
+  app.delete('/api/locked/pin', express.json(), (req: Request, res: Response) => {
+    if (!requireHostRequest(req, res)) return;
+    const db = readDb();
+    if (!db.lockedPinHash) {
+      res.json({ hasLockedPin: false });
+      return;
+    }
+    const currentPin = typeof req.body?.currentPin === 'string' ? req.body.currentPin.trim() : '';
+    if (!verifyPinHash(currentPin, db.lockedPinHash)) {
+      res.status(403).json({ error: 'Неверный PIN-код.' });
+      return;
+    }
+    db.lockedPinHash = null;
+    writeDb(db);
+    res.setHeader('Set-Cookie', 'lc_locked=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
+    res.json({ hasLockedPin: false });
   });
 
   // --- Folders CRUD ---
   app.post('/api/folders', express.json(), (req: Request, res: Response) => {
+    if (!requireHostRequest(req, res)) return;
     const name = typeof req.body?.name === 'string' ? sanitizeFolderName(req.body.name) : '';
     const parentId = typeof req.body?.parentId === 'string' ? req.body.parentId : null;
     if (!name) {
@@ -1369,8 +1677,10 @@ async function startServer() {
   });
 
   app.patch('/api/folders/:id', express.json(), (req: Request, res: Response) => {
+    if (!requireHostRequest(req, res)) return;
     const db = readDb();
-    const folder = db.folders.find((f) => f.id === req.params.id);
+    const ownerId = resolveUserId(db, req);
+    const folder = db.folders.find((f) => f.id === req.params.id && f.ownerId === ownerId);
     if (!folder) {
       res.status(404).json({ error: 'Папка не найдена.' });
       return;
@@ -1383,16 +1693,18 @@ async function startServer() {
   });
 
   app.delete('/api/folders/:id', (req: Request, res: Response) => {
+    if (!requireHostRequest(req, res)) return;
     const db = readDb();
+    const ownerId = resolveUserId(db, req);
     const folderId = req.params.id;
-    const idx = db.folders.findIndex((f) => f.id === folderId);
+    const idx = db.folders.findIndex((f) => f.id === folderId && f.ownerId === ownerId);
     if (idx === -1) {
       res.status(404).json({ error: 'Папка не найдена.' });
       return;
     }
     db.folders.splice(idx, 1);
     for (const file of db.files) {
-      if (file.folderId === folderId) {
+      if (file.ownerId === ownerId && file.folderId === folderId) {
         file.folderId = null;
         file.trashed = true;
         file.updatedAt = new Date().toISOString();
@@ -1407,6 +1719,12 @@ async function startServer() {
     '/api/files/upload',
     express.raw({ type: () => true, limit: '50mb' }),
     (req: Request, res: Response) => {
+      const uploadLimit = isUploadRateLimited(req);
+      if (uploadLimit.limited) {
+        res.setHeader('Retry-After', String(uploadLimit.retryAfterSec));
+        res.status(429).json({ error: 'Слишком много загрузок. Повторите позже.' });
+        return;
+      }
       const rawHeaderName = req.header('X-File-Name') || 'upload.bin';
       let decodedName = rawHeaderName;
       try {
@@ -1429,6 +1747,10 @@ async function startServer() {
       const ownerProfile = db.users.find((u) => u.id === ownerId);
       recordPeerFromRequest(req, db, { userId: ownerId });
 
+      if (!ownerId) {
+        res.status(404).json({ error: 'Пользователь не найден.' });
+        return;
+      }
       if (folderId && !db.folders.some((f) => f.id === folderId && f.ownerId === ownerId)) {
         res.status(400).json({ error: 'Целевая папка не найдена.' });
         return;
@@ -1506,6 +1828,7 @@ async function startServer() {
   );
 
   app.post('/api/files/note', express.json({ limit: '5mb' }), (req: Request, res: Response) => {
+    if (!requireHostRequest(req, res)) return;
     const rawName = typeof req.body?.name === 'string' ? req.body.name : 'Новая заметка.md';
     const content = typeof req.body?.content === 'string' ? req.body.content : '';
     const folderId = typeof req.body?.folderId === 'string' ? req.body.folderId : null;
@@ -1522,6 +1845,10 @@ async function startServer() {
 
     const db = readDb();
     const ownerId = resolveUserId(db, req);
+    if (!ownerId) {
+      res.status(404).json({ error: 'Пользователь не найден.' });
+      return;
+    }
     const id = `fil-${crypto.randomUUID().slice(0, 8)}`;
     const ext = getSafeExtension(name, mimeType);
     const diskName = `${id}${ext}`;
@@ -1561,6 +1888,7 @@ async function startServer() {
   });
 
   app.post('/api/files/batch', express.json(), (req: Request, res: Response) => {
+    if (!requireHostRequest(req, res)) return;
     const ids = Array.isArray(req.body?.ids) ? (req.body.ids as string[]) : [];
     const action = typeof req.body?.action === 'string' ? req.body.action : '';
     const albumId = typeof req.body?.albumId === 'string' ? req.body.albumId : null;
@@ -1596,7 +1924,7 @@ async function startServer() {
           timestamp: now,
         });
       }
-      if (action === 'add_to_album' && albumId && db.albums.some((a) => a.id === albumId)) {
+      if (action === 'add_to_album' && albumId && db.albums.some((a) => a.id === albumId && a.ownerId === ownerId)) {
         if (!file.albumIds.includes(albumId)) file.albumIds.push(albumId);
       }
       file.updatedAt = now;
@@ -1608,12 +1936,17 @@ async function startServer() {
 
   app.get('/api/files/:id/content', (req: Request, res: Response) => {
     const db = readDb();
-    const file = db.files.find((f) => f.id === req.params.id);
+    const ownerId = resolveUserId(db, req);
+    const file = db.files.find((f) => f.id === req.params.id && f.ownerId === ownerId);
     if (!file) {
       res.status(404).json({ error: 'File not found.' });
       return;
     }
-    const filePath = path.join(FILES_DIR, file.diskName);
+    if (file.locked && !hasLockedUnlock(req, db)) {
+      res.status(403).json({ error: 'PIN required for the locked folder.', code: 'locked' });
+      return;
+    }
+    const filePath = fileDiskPath(file);
     if (!fs.existsSync(filePath)) {
       res.status(404).json({ error: 'File payload missing on disk.' });
       return;
@@ -1627,8 +1960,10 @@ async function startServer() {
   });
 
   app.patch('/api/files/:id', express.json({ limit: '5mb' }), (req: Request, res: Response) => {
+    if (!requireHostRequest(req, res)) return;
     const db = readDb();
-    const file = db.files.find((f) => f.id === req.params.id);
+    const ownerId = resolveUserId(db, req);
+    const file = db.files.find((f) => f.id === req.params.id && f.ownerId === ownerId);
     if (!file) {
       res.status(404).json({ error: 'File not found.' });
       return;
@@ -1640,12 +1975,18 @@ async function startServer() {
     if (req.body?.folderId !== undefined) {
       if (req.body.folderId === null) {
         file.folderId = null;
-      } else if (typeof req.body.folderId === 'string' && db.folders.some((f) => f.id === req.body.folderId)) {
+      } else if (
+        typeof req.body.folderId === 'string' &&
+        db.folders.some((f) => f.id === req.body.folderId && f.ownerId === ownerId)
+      ) {
         file.folderId = req.body.folderId;
       }
     }
     if (Array.isArray(req.body?.albumIds)) {
-      file.albumIds = req.body.albumIds.filter((aid: unknown) => typeof aid === 'string');
+      const ownedAlbumIds = new Set(db.albums.filter((a) => a.ownerId === ownerId).map((a) => a.id));
+      file.albumIds = req.body.albumIds.filter(
+        (aid: unknown) => typeof aid === 'string' && ownedAlbumIds.has(aid),
+      );
     }
     if (typeof req.body?.starred === 'boolean') {
       file.starred = req.body.starred;
@@ -1654,7 +1995,7 @@ async function startServer() {
       file.locked = req.body.locked;
     }
     if (typeof req.body?.content === 'string') {
-      const filePath = path.join(FILES_DIR, file.diskName);
+      const filePath = fileDiskPath(file);
       const buf = Buffer.from(req.body.content, 'utf8');
       fs.writeFileSync(filePath, buf);
       file.size = buf.length;
@@ -1664,7 +2005,7 @@ async function startServer() {
       const parts = req.body.imageDataUrl.split(',');
       if (parts[1]) {
         const buf = Buffer.from(parts[1], 'base64');
-        const filePath = path.join(FILES_DIR, file.diskName);
+        const filePath = fileDiskPath(file);
         fs.writeFileSync(filePath, buf);
         file.size = buf.length;
         file.sha256 = sha256Buffer(buf);
@@ -1698,14 +2039,16 @@ async function startServer() {
   });
 
   app.post('/api/files/:id/restore', (req: Request, res: Response) => {
+    if (!requireHostRequest(req, res)) return;
     const db = readDb();
-    const file = db.files.find((f) => f.id === req.params.id);
+    const ownerId = resolveUserId(db, req);
+    const file = db.files.find((f) => f.id === req.params.id && f.ownerId === ownerId);
     if (!file) {
       res.status(404).json({ error: 'File not found.' });
       return;
     }
     file.trashed = false;
-    if (file.folderId && !db.folders.some((f) => f.id === file.folderId)) {
+    if (file.folderId && !db.folders.some((f) => f.id === file.folderId && f.ownerId === ownerId)) {
       file.folderId = null;
     }
     file.updatedAt = new Date().toISOString();
@@ -1714,8 +2057,10 @@ async function startServer() {
   });
 
   app.delete('/api/files/:id', (req: Request, res: Response) => {
+    if (!requireHostRequest(req, res)) return;
     const db = readDb();
-    const idx = db.files.findIndex((f) => f.id === req.params.id);
+    const ownerId = resolveUserId(db, req);
+    const idx = db.files.findIndex((f) => f.id === req.params.id && f.ownerId === ownerId);
     if (idx === -1) {
       res.status(404).json({ error: 'File not found.' });
       return;
@@ -1723,7 +2068,7 @@ async function startServer() {
     const permanent = req.query.permanent === 'true' || db.files[idx].trashed;
     if (permanent) {
       const [removed] = db.files.splice(idx, 1);
-      const filePath = path.join(FILES_DIR, removed.diskName);
+      const filePath = fileDiskPath(removed);
       if (fs.existsSync(filePath)) {
         fs.unlinkSync(filePath);
       }
@@ -1740,12 +2085,14 @@ async function startServer() {
     res.json({ deleted: true, permanent: false, file: toPublicFile(db.files[idx]) });
   });
 
-  app.post('/api/trash/empty', (_req: Request, res: Response) => {
+  app.post('/api/trash/empty', (req: Request, res: Response) => {
+    if (!requireHostRequest(req, res)) return;
     const db = readDb();
+    const ownerId = resolveUserId(db, req);
     const kept: StoredFile[] = [];
     for (const f of db.files) {
-      if (f.trashed) {
-        const filePath = path.join(FILES_DIR, f.diskName);
+      if (f.ownerId === ownerId && f.trashed) {
+        const filePath = fileDiskPath(f);
         if (fs.existsSync(filePath)) {
           fs.unlinkSync(filePath);
         }
@@ -1777,6 +2124,10 @@ async function startServer() {
   });
 
   app.post('/api/share/:token/verify', express.json(), (req: Request, res: Response) => {
+    if (isAuthRateLimited(req, 'share')) {
+      res.status(429).json({ error: 'Too many attempts. Try again later.' });
+      return;
+    }
     const db = readDb();
     const file = db.files.find((f) => f.shareToken === req.params.token && !f.trashed);
     if (!file) {
@@ -1785,10 +2136,13 @@ async function startServer() {
     }
     if (file.sharePinHash) {
       const pin = typeof req.body?.pin === 'string' ? req.body.pin.trim() : '';
-      if (!pin || hashPin(pin) !== file.sharePinHash) {
+      if (!verifyPinHash(pin, file.sharePinHash)) {
+        noteAuthFailure(req, 'share');
         res.status(403).json({ error: 'Incorrect PIN.' });
         return;
       }
+      clearAuthFailures(req, 'share');
+      setShareUnlockCookie(res, file.shareToken!, file.sharePinHash);
     }
     res.json({ verified: true });
   });
@@ -1800,14 +2154,11 @@ async function startServer() {
       res.status(404).json({ error: 'Shared link not found.' });
       return;
     }
-    if (file.sharePinHash) {
-      const pin = typeof req.query.pin === 'string' ? req.query.pin.trim() : '';
-      if (!pin || hashPin(pin) !== file.sharePinHash) {
-        res.status(403).json({ error: 'PIN required.' });
-        return;
-      }
+    if (file.sharePinHash && !hasShareUnlock(req, file.shareToken!, file.sharePinHash)) {
+      res.status(403).json({ error: 'PIN required.' });
+      return;
     }
-    const filePath = path.join(FILES_DIR, file.diskName);
+    const filePath = fileDiskPath(file);
     if (!fs.existsSync(filePath)) {
       res.status(404).json({ error: 'Shared file missing.' });
       return;
@@ -1820,12 +2171,14 @@ async function startServer() {
   });
 
   // --- Native Android Kotlin Project Inspection & ZIP Export ---
-  app.get('/api/android-project/files', (_req: Request, res: Response) => {
+  app.get('/api/android-project/files', (req: Request, res: Response) => {
+    if (!requireHostRequest(req, res)) return;
     const files = collectAndroidFiles(ANDROID_DIR, ANDROID_DIR);
     res.json({ files });
   });
 
-  app.get('/api/android-project.zip', (_req: Request, res: Response) => {
+  app.get('/api/android-project.zip', (req: Request, res: Response) => {
+    if (!requireHostRequest(req, res)) return;
     const files = collectAndroidFiles(ANDROID_DIR, ANDROID_DIR);
     const ciFiles = collectAndroidFiles(CI_DIR, process.cwd());
     const zipBuf = buildZipBuffer([
@@ -1846,7 +2199,8 @@ async function startServer() {
   });
 
   // --- Windows EXE Desktop Project ZIP Export ---
-  app.get('/api/desktop-project.zip', (_req: Request, res: Response) => {
+  app.get('/api/desktop-project.zip', (req: Request, res: Response) => {
+    if (!requireHostRequest(req, res)) return;
     const prefix = 'LocalCloudDesktop-EXE';
     const rootFiles = [
       'package.json',

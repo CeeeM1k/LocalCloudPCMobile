@@ -311,11 +311,11 @@ export async function runWifiSyncNow(userId?: string): Promise<{
   };
 }
 
-export async function setLockedFolderPin(pin: string): Promise<void> {
+export async function setLockedFolderPin(pin: string, currentPin?: string): Promise<void> {
   const res = await fetch('/api/locked/pin', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ pin }),
+    body: JSON.stringify(currentPin ? { pin, currentPin } : { pin }),
   });
   if (!res.ok) throw new Error('Не удалось установить PIN-код.');
 }
