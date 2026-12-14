@@ -350,6 +350,8 @@ export async function runWifiSyncNow(userId?: string): Promise<{
   transferredBytes: number;
   lastSyncAt: string;
   syncLogs: SyncLogEntry[];
+  missingFileCount: number;
+  missingFiles: string[];
 }> {
   const qs = userId ? `?userId=${encodeURIComponent(userId)}` : '';
   const res = await fetch(`/api/sync/run${qs}`, { method: 'POST' });
@@ -359,6 +361,8 @@ export async function runWifiSyncNow(userId?: string): Promise<{
     transferredBytes: number;
     lastSyncAt: string;
     syncLogs: SyncLogEntry[];
+    missingFileCount: number;
+    missingFiles: string[];
   };
 }
 

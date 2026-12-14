@@ -116,9 +116,7 @@ export default function App() {
   const [subView, setSubView] = useState<CollectionSubView>(null);
   const [density, setDensity] = useState<GridDensity>('cozy');
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchChip, setSearchChip] = useState<
-    'all' | 'favorites' | 'docs' | 'synced' | 'pending'
-  >('all');
+  const [searchChip, setSearchChip] = useState<string>('all');
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [selectMode, setSelectMode] = useState(false);
@@ -143,6 +141,7 @@ export default function App() {
   const [lockedPinInput, setLockedPinInput] = useState('');
   const [lockedPinError, setLockedPinError] = useState<string | null>(null);
   const [syncingQuick, setSyncingQuick] = useState(false);
+  const [phoneSync, setPhoneSync] = useState<{ active: boolean; progress: number; total: number }>({ active: false, progress: 0, total: 0 });
   const [syncTestResults, setSyncTestResults] = useState<
     Array<{ step: string; ok: boolean; detail: string }>
   >([]);
@@ -215,6 +214,20 @@ export default function App() {
       evtSource.close();
     };
   }, [shareToken, refreshVault]);
+
+  useEffect(() => {
+    const poll = async () => {
+      try {
+        const response = await fetch(`/api/sync/progress${selectedUserId ? `?userId=${encodeURIComponent(selectedUserId)}` : ''}`);
+        if (response.ok) setPhoneSync(await response.json());
+      } catch {
+        // Progress is best-effort; uploads continue independently.
+      }
+    };
+    void poll();
+    const timer = window.setInterval(poll, 1200);
+    return () => window.clearInterval(timer);
+  }, [selectedUserId]);
 
   useEffect(() => {
     const onOnline = () => {
@@ -450,11 +463,11 @@ export default function App() {
     try {
       const res = await runWifiSyncNow(currentUser.id);
       await refreshVault();
-      showToast(
-        res.syncedFiles > 0
-          ? `Синхронизировано: ${pluralizeItems(res.syncedFiles)}`
-          : 'Все файлы актуальны',
-      );
+      showToast(res.missingFileCount > 0
+        ? `На ПК отсутствуют ${res.missingFileCount} файлов (${res.missingFiles.slice(0, 3).join(', ')}). Подключите телефон и нажмите «Загрузить отсутствующие заново» в Android.`
+        : res.syncedFiles > 0
+          ? `Проверено и синхронизировано: ${pluralizeItems(res.syncedFiles)}`
+          : 'Синхронизировать нечего: все файлы уже сохранены на диске');
     } finally {
       setSyncingQuick(false);
     }
@@ -472,10 +485,7 @@ export default function App() {
     return files
       .filter((f) => !f.trashed && !f.locked)
       .filter((f) => {
-        if (searchChip === 'favorites' && !f.starred) return false;
-        if (searchChip === 'docs' && isImageMime(f.mimeType)) return false;
-        if (searchChip === 'synced' && f.syncState !== 'synced') return false;
-        if (searchChip === 'pending' && f.syncState === 'synced') return false;
+        if (searchChip !== 'all' && f.deviceFolder !== searchChip) return false;
         if (q) {
           return (
             f.name.toLowerCase().includes(q) ||
@@ -1092,6 +1102,18 @@ export default function App() {
               <span>Нет сети · доступны сохранённые офлайн-файлы ({formatBytes(offlineBytes)})</span>
             </div>
           )}
+          {phoneSync.active && (
+            <div className="rounded-2xl border border-blue-200 dark:border-blue-900 bg-blue-50 dark:bg-blue-950/50 p-4 flex items-center gap-3">
+              <RefreshCw className="w-5 h-5 text-blue-600 animate-spin shrink-0" />
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-semibold text-blue-900 dark:text-blue-100">Идёт синхронизация с телефоном</p>
+                <p className="text-xs text-blue-700 dark:text-blue-300">Загружено {phoneSync.progress} из {phoneSync.total}</p>
+                <div className="mt-2 h-1.5 rounded-full bg-blue-200 dark:bg-blue-900 overflow-hidden">
+                  <div className="h-full bg-blue-600 transition-all" style={{ width: `${phoneSync.total ? Math.min(100, phoneSync.progress / phoneSync.total * 100) : 0}%` }} />
+                </div>
+              </div>
+            </div>
+          )}
 
           {loading ? (
             <div className="py-24 flex items-center justify-center">
@@ -1269,15 +1291,12 @@ export default function App() {
               {/* Фильтры и плотность сетки */}
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                  {(
-                    [
-                      ['all', 'Все'],
-                      ['favorites', 'Избранное'],
-                      ['docs', 'Документы'],
-                      ['synced', 'На ПК'],
-                      ['pending', 'Ожидают Wi-Fi'],
-                    ] as const
-                  ).map(([key, label]) => (
+                  {[
+                    ['all', 'Все'] as const,
+                    ...Array.from(new Set(files.filter((f) => !f.trashed && !f.locked).map((f) => f.deviceFolder).filter(Boolean)))
+                      .sort((a, b) => a.localeCompare(b, 'ru'))
+                      .map((folder) => [folder, folder.split('/').filter(Boolean).at(-1) || folder] as const),
+                  ].map(([key, label]) => (
                     <button
                       key={key}
                       type="button"

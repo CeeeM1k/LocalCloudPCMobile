@@ -20,7 +20,8 @@ data class SyncManifest(
     val physicalFileCount: Int,
     val trackedFileCount: Int,
     val missingFileCount: Int,
-    val physicallyPresentHashes: Set<String>
+    val physicallyPresentHashes: Set<String>,
+    val missingFileNames: List<String>
 )
 
 class LocalCloudApi {
@@ -62,17 +63,31 @@ class LocalCloudApi {
                     if (sha.isNotBlank() && file.optBoolean("physicallyPresent", true)) add(sha)
                 }
             }
+            val missingNames = buildList {
+                if (arr != null) for (i in 0 until arr.length()) {
+                    val file = arr.getJSONObject(i)
+                    if (!file.optBoolean("physicallyPresent", true)) add(file.optString("name", "Файл"))
+                }
+            }
             SyncManifest(
                 physicalFileCount = obj.optInt("physicalFileCount", hashes.size),
                 trackedFileCount = obj.optInt("trackedFileCount", arr?.length() ?: hashes.size),
                 missingFileCount = obj.optInt("missingFileCount", 0),
-                physicallyPresentHashes = hashes
+                physicallyPresentHashes = hashes,
+                missingFileNames = missingNames
             )
         }
     }
 
     suspend fun fetchRemoteHashes(baseUrl: String): Set<String> =
         fetchSyncManifest(baseUrl).physicallyPresentHashes
+
+    suspend fun reportSyncProgress(baseUrl: String, progress: Int, total: Int) = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("progress", progress).put("total", total)
+            .toString().toRequestBody("application/json".toMediaType())
+        val request = Request.Builder().url("${baseUrl.trimEnd('/')}/api/sync/progress").post(body).build()
+        client.newCall(request).execute().use { check(it.isSuccessful) }
+    }
 
     suspend fun uploadMediaBytes(
         baseUrl: String,

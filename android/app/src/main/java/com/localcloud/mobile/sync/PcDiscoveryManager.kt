@@ -36,6 +36,7 @@ class PcDiscoveryManager(context: Context) {
                         override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {}
                         override fun onServiceResolved(info: NsdServiceInfo) {
                             val host = info.host?.hostAddress ?: return
+                            if (!(host.startsWith("127.") || host.startsWith("192."))) return
                             val entry = DiscoveredPcHost(info.serviceName, host, info.port)
                             _hosts.value = (_hosts.value + entry).distinctBy { it.baseUrl }
                         }

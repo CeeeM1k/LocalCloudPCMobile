@@ -44,6 +44,7 @@ fun SyncSettingsScreen(
     var physicalFileCount by remember { mutableIntStateOf(0) }
     var trackedFileCount by remember { mutableIntStateOf(0) }
     var missingFileCount by remember { mutableIntStateOf(0) }
+    var missingFileNames by remember { mutableStateOf<List<String>>(emptyList()) }
     val visibleFolders = remember(config.syncFolders, deviceFolders) {
         deviceFolders.map { discovered ->
             config.syncFolders.find { it.path.equals(discovered.path, ignoreCase = true) } ?: discovered
@@ -54,6 +55,10 @@ fun SyncSettingsScreen(
 
     fun testAndSave(url: String) {
         val normalized = url.trim().trimEnd('/')
+        if (connected && normalized == config.pcHostUrl.trimEnd('/')) {
+            connectionMessage = "Устройства подключены, повторное подключение не требуется."
+            return
+        }
         if (!normalized.startsWith("http://") && !normalized.startsWith("https://")) {
             connectionMessage = "Введите адрес ПК, например http://192.168.1.10:3000"
             connected = false
@@ -95,6 +100,7 @@ fun SyncSettingsScreen(
                 physicalFileCount = manifest.physicalFileCount
                 trackedFileCount = manifest.trackedFileCount
                 missingFileCount = manifest.missingFileCount
+                missingFileNames = manifest.missingFileNames
             }
         }
     }
@@ -132,6 +138,13 @@ fun SyncSettingsScreen(
             Card {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Подключение к компьютеру", style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Тёмная тема", modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = config.darkTheme,
+                            onCheckedChange = { enabled -> settingsStore.update { it.copy(darkTheme = enabled) } }
+                        )
+                    }
                     Text("Телефон и компьютер должны быть в одной Wi‑Fi сети.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedTextField(
                         value = hostInput, onValueChange = { hostInput = it },
@@ -147,7 +160,13 @@ fun SyncSettingsScreen(
                             scanner.startScan()
                                 .addOnSuccessListener { barcode ->
                                     val value = barcode.rawValue.orEmpty()
-                                    if (value.startsWith("http://") || value.startsWith("https://")) testAndSave(value)
+                                    val baseUrl = runCatching {
+                                        val uri = android.net.Uri.parse(value)
+                                        if (uri.scheme in listOf("http", "https") && !uri.host.isNullOrBlank()) {
+                                            "${uri.scheme}://${uri.encodedAuthority}"
+                                        } else null
+                                    }.getOrNull()
+                                    if (baseUrl != null) testAndSave(baseUrl)
                                     else connectionMessage = "В QR-коде не найден адрес LocalCloud."
                                 }
                                 .addOnFailureListener { connectionMessage = "Не удалось открыть сканер QR-кода." }
@@ -159,6 +178,33 @@ fun SyncSettingsScreen(
                         Icon(Icons.Rounded.Sync, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text("Синхронизировать сейчас")
+                    }
+                    if (config.syncFailureCount > 0) {
+                        Text(
+                            "Не удалось передать ${config.syncFailureCount} файлов. Причина: ${config.syncFailureReason}",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        OutlinedButton(onClick = onSyncNow, enabled = connected, modifier = Modifier.fillMaxWidth()) {
+                            Text("Повторить принудительно")
+                        }
+                    }
+                }
+            }
+        }
+        if (connected && missingFileCount > 0) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("На ПК отсутствуют $missingFileCount файлов", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "Возможные причины: файл не прочитан с телефона, соединение прервалось, на ПК нет места или запись заблокирована. Нажмите повторную принудительную синхронизацию.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        missingFileNames.take(5).forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+                        Button(onClick = onSyncNow, modifier = Modifier.fillMaxWidth()) {
+                            Text("Загрузить отсутствующие заново")
+                        }
                     }
                 }
             }

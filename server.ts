@@ -399,7 +399,11 @@ function getNetworkInfo() {
   for (const netList of Object.values(interfaces)) {
     if (!netList) continue;
     for (const iface of netList) {
-      if (iface.family === 'IPv4' && !iface.internal) {
+      if (
+        iface.family === 'IPv4' &&
+        !iface.internal &&
+        (iface.address.startsWith('127.') || iface.address.startsWith('192.'))
+      ) {
         lanUrls.push(`http://${iface.address}:${PORT}`);
       }
     }
@@ -779,6 +783,7 @@ function isPublicApiPath(req: Request): boolean {
   if (p.startsWith('/api/session')) return true;
   if (p === '/api/sync/handshake') return true;
   if (p === '/api/sync/manifest') return true;
+  if (p === '/api/sync/progress') return true;
   if (p === '/api/pair/ping') return true;
   if (p === '/api/files/upload' && req.method === 'POST') return true;
   if (p.startsWith('/api/share/')) return true;
@@ -848,6 +853,7 @@ function getDiscoveredDevicesList(db: VaultDatabase): DiscoveredDevice[] {
   });
 
   for (const peer of activePeers.values()) {
+    if (!(peer.ip.startsWith('127.') || peer.ip.startsWith('192.'))) continue;
     const ageMs = now - new Date(peer.lastSeenAt).getTime();
     if (ageMs < 1000 * 60 * 30) {
       list.push({ ...peer, online: ageMs < 1000 * 60 * 5 });
@@ -864,7 +870,11 @@ async function scanLocalNetworkDevices(db: VaultDatabase): Promise<DiscoveredDev
   for (const netList of Object.values(interfaces)) {
     if (!netList) continue;
     for (const iface of netList) {
-      if (iface.family === 'IPv4' && !iface.internal) {
+      if (
+        iface.family === 'IPv4' &&
+        !iface.internal &&
+        (iface.address.startsWith('127.') || iface.address.startsWith('192.'))
+      ) {
         ownIps.add(iface.address);
         const parts = iface.address.split('.');
         if (parts.length === 4) {
@@ -1139,6 +1149,7 @@ async function startServer() {
   readDb();
 
   const app = express();
+  const liveSyncProgress = new Map<string, { progress: number; total: number; updatedAt: number }>();
 
   // Protect gallery data from other devices on the LAN. Paired phones use the
   // public sync endpoints, while browsers must log in with the web password.
@@ -1550,6 +1561,24 @@ async function startServer() {
     });
   });
 
+  app.post('/api/sync/progress', express.json(), (req: Request, res: Response) => {
+    const db = readDb();
+    const ownerId = resolveUserId(db, req);
+    if (!ownerId) return res.status(404).json({ error: 'Пользователь не найден.' });
+    const progress = Math.max(0, Number(req.body?.progress) || 0);
+    const total = Math.max(0, Number(req.body?.total) || 0);
+    liveSyncProgress.set(ownerId, { progress, total, updatedAt: Date.now() });
+    res.json({ ok: true });
+  });
+
+  app.get('/api/sync/progress', (req: Request, res: Response) => {
+    const db = readDb();
+    const ownerId = resolveUserId(db, req);
+    const value = ownerId ? liveSyncProgress.get(ownerId) : undefined;
+    const active = Boolean(value && Date.now() - value.updatedAt < 15_000 && value.progress < value.total);
+    res.json({ active, progress: value?.progress || 0, total: value?.total || 0 });
+  });
+
   app.get('/api/sync/settings', (req: Request, res: Response) => {
     if (!requireHostRequest(req, res)) return;
     const db = readDb();
@@ -1581,13 +1610,20 @@ async function startServer() {
     const now = new Date().toISOString();
     let syncedFiles = 0;
     let transferredBytes = 0;
+    const missingFiles: string[] = [];
 
     for (const file of db.files) {
-      if (file.ownerId === ownerId && !file.trashed && file.syncState !== 'synced') {
-        file.syncState = 'synced';
-        file.updatedAt = now;
-        syncedFiles += 1;
-        transferredBytes += file.size;
+      if (file.ownerId === ownerId && !file.trashed) {
+        if (!isUserSyncFilePresent(db.users.find((u) => u.id === ownerId), file)) {
+          file.syncState = 'pending';
+          missingFiles.push(file.name);
+          continue;
+        }
+        if (file.syncState !== 'synced') {
+          file.syncState = 'synced';
+          file.updatedAt = now;
+          syncedFiles += 1;
+          transferredBytes += file.size;
         db.syncLogs.unshift({
           id: `log-${crypto.randomUUID().slice(0, 8)}`,
           ownerId,
@@ -1598,6 +1634,7 @@ async function startServer() {
           bytes: file.size,
           timestamp: now,
         });
+        }
       }
     }
 
@@ -1607,6 +1644,8 @@ async function startServer() {
     res.json({
       syncedFiles,
       transferredBytes,
+      missingFileCount: missingFiles.length,
+      missingFiles: missingFiles.slice(0, 20),
       lastSyncAt: now,
       syncLogs: db.syncLogs.filter((l) => l.ownerId === ownerId),
     });

@@ -5,6 +5,7 @@ import android.content.ContentUris
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -31,7 +32,6 @@ import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -44,9 +44,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.label.ImageLabeling
-import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
 import com.localcloud.mobile.data.SyncSettingsStore
 import com.localcloud.mobile.data.SyncFolderRule
 import com.localcloud.mobile.sync.LocalCloudApi
@@ -54,10 +51,6 @@ import com.localcloud.mobile.sync.PcDiscoveryManager
 import com.localcloud.mobile.sync.WifiSyncWorker
 import com.localcloud.mobile.ui.*
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import org.json.JSONArray
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -65,7 +58,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { MaterialTheme { LocalCloudApp() } }
+        setContent { LocalCloudApp() }
     }
 }
 
@@ -79,10 +72,8 @@ fun LocalCloudApp() {
     val discoveredHosts by discoveryManager.hosts.collectAsState()
     val config by settingsStore.config.collectAsState()
     val syncRotation by rememberInfiniteTransition(label = "syncRotation").animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing)),
-        label = "syncRotation"
+        initialValue = 0f, targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing)), label = "syncRotation"
     )
     var currentTab by remember { mutableIntStateOf(0) }
     var photos by remember { mutableStateOf<List<DevicePhoto>>(emptyList()) }
@@ -91,12 +82,27 @@ fun LocalCloudApp() {
     var pcConnected by remember { mutableStateOf(false) }
     var pcMissingFiles by remember { mutableIntStateOf(Int.MAX_VALUE) }
     var physicalPcHashes by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var searchText by remember { mutableStateOf("") }
-    var indexing by remember { mutableStateOf(false) }
-    val labelCache = remember { context.getSharedPreferences("localcloud_photo_labels", android.content.Context.MODE_PRIVATE) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { photos = queryDevicePhotos(context) }
+    val requestSync = {
+        val selected = photos.filter { photo ->
+            config.syncFolders.any { rule ->
+                rule.enabled && (photo.folder.equals(rule.path.trim('/'), true) || photo.folder.startsWith("${rule.path.trim('/')}/", true))
+            }
+        }
+        val needsUpload = selected.count { photo ->
+            val knownHash = config.syncedPhotoHashes[photo.id]
+            knownHash == null || knownHash !in physicalPcHashes
+        }
+        when {
+            !pcConnected -> Toast.makeText(context, "Сначала подключите компьютер", Toast.LENGTH_SHORT).show()
+            selected.isEmpty() -> Toast.makeText(context, "Синхронизировать нечего: выберите папки с фото в настройках", Toast.LENGTH_SHORT).show()
+            needsUpload == 0 -> Toast.makeText(context, "Синхронизировать нечего: все выбранные фото уже сохранены на ПК", Toast.LENGTH_SHORT).show()
+            config.syncInProgress -> Toast.makeText(context, "Синхронизация уже выполняется", Toast.LENGTH_SHORT).show()
+            else -> WifiSyncWorker.syncNow(context)
+        }
+    }
 
     LaunchedEffect(Unit) {
         discoveryManager.startDiscovery()
@@ -128,55 +134,15 @@ fun LocalCloudApp() {
             physicalPcHashes = emptySet()
         }
     }
-    LaunchedEffect(photos.map { "${it.id}:${it.searchSignature}" }) {
-        if (photos.isEmpty()) return@LaunchedEffect
-        indexing = true
-        val labeler = ImageLabeling.getClient(ImageLabelerOptions.Builder().setConfidenceThreshold(0.55f).build())
-        try {
-            photos.forEachIndexed { index, photo ->
-                if (photo.labels.isNotEmpty()) return@forEachIndexed
-                val cacheKey = "labels_${photo.id}_${photo.searchSignature.hashCode()}"
-                val cached = labelCache.getString(cacheKey, null)
-                if (cached != null) {
-                    val labels = runCatching {
-                        val array = JSONArray(cached)
-                        List(array.length()) { array.getString(it) }
-                    }.getOrDefault(emptyList())
-                    photos = photos.toMutableList().also { it[index] = photo.copy(labels = labels) }
-                    return@forEachIndexed
-                }
-                val labels = runCatching {
-                    val image = InputImage.fromFilePath(context, photo.uri)
-                    suspendCancellableCoroutine { continuation ->
-                        labeler.process(image)
-                            .addOnSuccessListener { result ->
-                                if (continuation.isActive) {
-                                    continuation.resume(result.map { it.text.lowercase(Locale.ROOT) })
-                                }
-                            }
-                            .addOnFailureListener { error ->
-                                if (continuation.isActive) continuation.resumeWithException(error)
-                            }
-                    }
-                }.getOrDefault(emptyList())
-                if (labels.isNotEmpty()) {
-                    labelCache.edit().putString(cacheKey, JSONArray(labels).toString()).apply()
-                }
-                photos = photos.toMutableList().also { it[index] = photo.copy(labels = labels) }
-            }
-        } finally {
-            labeler.close()
-            indexing = false
-        }
-    }
+    MaterialTheme(colorScheme = if (config.darkTheme) darkColorScheme() else lightColorScheme()) {
+    androidx.activity.compose.BackHandler(enabled = viewingIndex != null) { viewingIndex = null }
 
     if (viewingIndex != null) {
         PhotoViewerScreen(
             photos = photos, initialIndex = viewingIndex ?: 0,
             onBack = { viewingIndex = null }, onShare = {}, onFavorite = {}, onDelete = {}
         )
-        return
-    }
+    } else {
     val selectedPhotos = photos.filter { photo ->
         config.syncFolders.any { rule ->
             rule.enabled && (
@@ -207,7 +173,7 @@ fun LocalCloudApp() {
                     }
                 },
                 actions = {
-                    IconButton(onClick = { currentTab = 3 }) {
+                    IconButton(onClick = { currentTab = 2 }) {
                         Icon(
                             when {
                                 config.syncInProgress -> Icons.Rounded.Sync
@@ -223,7 +189,7 @@ fun LocalCloudApp() {
                             modifier = if (config.syncInProgress) Modifier.graphicsLayer { rotationZ = syncRotation } else Modifier
                         )
                     }
-                    IconButton(onClick = { WifiSyncWorker.syncNow(context) }) {
+                    IconButton(onClick = requestSync) {
                         Icon(Icons.Rounded.Sync, contentDescription = "Синхронизировать")
                     }
                 }
@@ -231,8 +197,8 @@ fun LocalCloudApp() {
         },
         bottomBar = {
             NavigationBar {
-                val labels = listOf("Фото", "Коллекции", "Поиск", "ПК")
-                val icons = listOf(Icons.Rounded.PhotoLibrary, Icons.Rounded.Collections, Icons.Rounded.Search, Icons.Rounded.Sync)
+                val labels = listOf("Фото", "Коллекции", "ПК")
+                val icons = listOf(Icons.Rounded.PhotoLibrary, Icons.Rounded.Collections, Icons.Rounded.Sync)
                 labels.forEachIndexed { index, label ->
                     NavigationBarItem(
                         selected = currentTab == index,
@@ -245,7 +211,20 @@ fun LocalCloudApp() {
         }
     ) { padding ->
         Box(Modifier.padding(padding)) {
-            AnimatedContent(currentTab, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "tab") { tab ->
+            Column(Modifier.fillMaxSize()) {
+            if (config.syncInProgress) {
+                LinearProgressIndicator(
+                    progress = { if (config.syncTotal > 0) config.syncProgress.toFloat() / config.syncTotal else 0f },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    "Синхронизация: ${config.syncProgress} из ${config.syncTotal}",
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            AnimatedContent(currentTab, modifier = Modifier.weight(1f), transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "tab") { tab ->
                 when (tab) {
                     0 -> PhotosTimelineScreen(
                         photos = photos,
@@ -261,11 +240,6 @@ fun LocalCloudApp() {
                         photos = photos,
                         onOpen = { photo -> viewingIndex = photos.indexOfFirst { it.id == photo.id }.coerceAtLeast(0) }
                     )
-                    2 -> SearchScreen(
-                        photos = photos, query = searchText, onQueryChange = { searchText = it },
-                        indexing = indexing,
-                        onOpen = { photo -> viewingIndex = photos.indexOfFirst { it.id == photo.id }.coerceAtLeast(0) }
-                    )
                     else -> SyncSettingsScreen(
                         settingsStore = settingsStore,
                         discoveredHosts = discoveredHosts,
@@ -279,12 +253,15 @@ fun LocalCloudApp() {
                                 )
                             }.distinctBy { it.path }
                         },
-                        onSyncNow = { WifiSyncWorker.syncNow(context) },
+                        onSyncNow = requestSync,
                         onConnectionChanged = { pcConnected = it }
                     )
                 }
             }
+            }
         }
+    }
+    }
     }
 }
 
@@ -348,75 +325,6 @@ private fun CollectionsScreen(photos: List<DevicePhoto>, onOpen: (DevicePhoto) -
     }
 }
 
-@Composable
-private fun SearchScreen(
-    photos: List<DevicePhoto>,
-    query: String,
-    onQueryChange: (String) -> Unit,
-    indexing: Boolean,
-    onOpen: (DevicePhoto) -> Unit
-) {
-    val terms = remember(query) {
-        query.lowercase(Locale.ROOT).split(Regex("[^\\p{L}\\p{N}]+")).filter(String::isNotBlank)
-    }
-    val results = remember(photos, terms) {
-        if (terms.isEmpty()) emptyList() else photos.filter { photo ->
-            val searchable = listOf(photo.displayName, photo.folder, photo.dateGroup).plus(photo.labels).joinToString(" ").lowercase(Locale.ROOT)
-            terms.all { term ->
-                val words = when (term) {
-                    "дом", "дома", "здание", "здания" -> listOf("house", "building", "home", "architecture", "дом")
-                    "дорога", "дороги", "улица", "улицы", "путь" -> listOf("road", "street", "highway", "path", "дорога")
-                    "машина", "авто", "автомобиль", "машины" -> listOf("car", "vehicle", "automobile", "машина")
-                    "море", "вода", "озеро", "река", "пляж" -> listOf("water", "sea", "ocean", "lake", "river", "beach", "море")
-                    "дерево", "деревья", "лес", "природа" -> listOf("tree", "forest", "plant", "nature", "дерево")
-                    "собака", "пёс", "пес", "щенок" -> listOf("dog", "puppy", "собака")
-                    "кошка", "кот", "котёнок", "котенок" -> listOf("cat", "kitten", "кошка")
-                    "человек", "люди", "лицо", "портрет" -> listOf("person", "people", "face", "portrait", "человек")
-                    "еда", "пища", "блюдо", "завтрак", "обед" -> listOf("food", "dish", "meal", "еда")
-                    "цветы", "цветок", "растения" -> listOf("flower", "plant", "цветок")
-                    "небо", "облака", "облако" -> listOf("sky", "cloud", "небо")
-                    else -> listOf(term)
-                }
-                words.any { searchable.contains(it) }
-            }
-        }
-    }
-    Column(Modifier.fillMaxSize()) {
-        OutlinedTextField(
-            value = query, onValueChange = onQueryChange, singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-            label = { Text("Что ищем? Например: дом, дорога") },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-            trailingIcon = {
-                if (query.isNotEmpty()) TextButton(onClick = { onQueryChange("") }) { Text("Очистить") }
-            }
-        )
-        if (indexing) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (query.isBlank()) {
-            Text("Поиск по содержимому фото. Индексация выполняется на устройстве.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
-        } else {
-            Text("${results.size} фото", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.labelLarge)
-            if (results.isEmpty() && !indexing) {
-                Text("Совпадений пока нет. Попробуйте другое слово.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(3), modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            items(results, key = { it.id }) { photo ->
-                AsyncImage(
-                    model = photo.uri, contentDescription = photo.displayName,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(4.dp))
-                        .clickable { onOpen(photo) }
-                )
-            }
-        }
-    }
-}
-
 private fun queryDevicePhotos(context: android.content.Context): List<DevicePhoto> {
     val result = mutableListOf<DevicePhoto>()
     val formatter = SimpleDateFormat("d MMMM yyyy", Locale("ru"))
@@ -424,9 +332,7 @@ private fun queryDevicePhotos(context: android.content.Context): List<DevicePhot
         MediaStore.Images.Media._ID,
         MediaStore.Images.Media.DISPLAY_NAME,
         MediaStore.Images.Media.DATE_TAKEN,
-        MediaStore.Images.Media.RELATIVE_PATH,
-        MediaStore.Images.Media.SIZE,
-        MediaStore.Images.Media.DATE_MODIFIED
+        MediaStore.Images.Media.RELATIVE_PATH
     )
     context.contentResolver.query(
         MediaStore.Images.Media.EXTERNAL_CONTENT_URI, projection, null, null,
@@ -436,8 +342,6 @@ private fun queryDevicePhotos(context: android.content.Context): List<DevicePhot
         val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
         val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN)
         val pathCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.RELATIVE_PATH)
-        val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
-        val modifiedCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
         while (cursor.moveToNext()) {
             val id = cursor.getLong(idCol)
             val taken = cursor.getLong(dateCol)
@@ -447,8 +351,7 @@ private fun queryDevicePhotos(context: android.content.Context): List<DevicePhot
                     uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id),
                     displayName = cursor.getString(nameCol) ?: "Фото",
                     dateGroup = if (taken > 0) formatter.format(Date(taken)) else "Недавние",
-                    folder = cursor.getString(pathCol)?.trimEnd('/')?.ifBlank { "DCIM/Camera" } ?: "DCIM/Camera",
-                    searchSignature = "${cursor.getLong(modifiedCol)}:${cursor.getLong(sizeCol)}"
+                    folder = cursor.getString(pathCol)?.trimEnd('/')?.ifBlank { "DCIM/Camera" } ?: "DCIM/Camera"
                 )
             )
         }

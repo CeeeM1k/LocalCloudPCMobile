@@ -91,13 +91,16 @@ class WifiSyncWorker(
         settingsStore.update {
             it.copy(syncInProgress = true, syncProgress = 0, syncTotal = selectedPhotos.size)
         }
+        runCatching { api.reportSyncProgress(config.pcHostUrl, 0, selectedPhotos.size) }
         var completed = 0
         var allUploaded = true
+        val failedReasons = mutableListOf<String>()
         return try {
             for (photo in selectedPhotos) {
                 val bytes = resolver.openInputStream(photo.uri)?.use { it.readBytes() }
                 if (bytes == null) {
                     allUploaded = false
+                    failedReasons += "${photo.name}: телефон не дал прочитать файл (возможно, он удалён или доступ ограничен)"
                 } else {
                     val sha = sha256(bytes)
                     localHashes[photo.id] = sha
@@ -117,6 +120,7 @@ class WifiSyncWorker(
                             syncedIds -= photo.id
                             syncedHashes.remove(photo.id)
                             allUploaded = false
+                            failedReasons += "${photo.name}: ПК не подтвердил сохранение; проверьте сеть и свободное место"
                         }
                     }
                 }
@@ -129,27 +133,48 @@ class WifiSyncWorker(
                     )
                 }
             }
-            if (!allUploaded) return Result.retry()
+            if (!allUploaded) {
+                settingsStore.update {
+                    it.copy(
+                        syncFailureCount = failedReasons.size,
+                        syncFailureReason = failedReasons.take(3).joinToString("; ")
+                    )
+                }
+                runCatching { api.reportSyncProgress(config.pcHostUrl, completed, selectedPhotos.size) }
+                return Result.retry()
+            }
             val verifiedManifest = runCatching { api.fetchSyncManifest(config.pcHostUrl) }.getOrElse { return Result.retry() }
             val stillMissing = selectedPhotos.any { photo ->
                 val sha = localHashes[photo.id] ?: return@any true
                 sha !in verifiedManifest.physicallyPresentHashes
             }
-            if (stillMissing) return Result.retry()
+            if (stillMissing) {
+                val count = selectedPhotos.count { photo ->
+                    localHashes[photo.id]?.let { it !in verifiedManifest.physicallyPresentHashes } ?: true
+                }
+                settingsStore.update {
+                    it.copy(syncFailureCount = count, syncFailureReason = "ПК не подтвердил наличие файла после передачи; повторная принудительная проверка предложена")
+                }
+                return Result.retry()
+            }
             settingsStore.update {
                 it.copy(
                     lastSyncTimestamp = System.currentTimeMillis(),
                     syncProgress = selectedPhotos.size,
                     syncTotal = selectedPhotos.size,
                     syncedPhotoIds = syncedIds.toSet(),
-                    syncedPhotoHashes = syncedHashes.toMap()
+                    syncedPhotoHashes = syncedHashes.toMap(),
+                    syncFailureCount = 0,
+                    syncFailureReason = ""
                 )
             }
+            runCatching { api.reportSyncProgress(config.pcHostUrl, selectedPhotos.size, selectedPhotos.size) }
             Result.success()
         } catch (_: Exception) {
             Result.retry()
         } finally {
             settingsStore.update { it.copy(syncInProgress = false) }
+            runCatching { api.reportSyncProgress(config.pcHostUrl, selectedPhotos.size, selectedPhotos.size) }
         }
     }
 

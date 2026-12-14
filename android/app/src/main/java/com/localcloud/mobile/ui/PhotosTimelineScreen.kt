@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -49,9 +50,7 @@ data class DevicePhoto(
     val uri: Uri,
     val displayName: String,
     val dateGroup: String,
-    val folder: String,
-    val labels: List<String> = emptyList(),
-    val searchSignature: String = ""
+    val folder: String
 )
 
 data class MemoryHighlight(
@@ -90,6 +89,22 @@ fun PhotosTimelineScreen(
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
+        item(span = { GridItemSpan(columns) }) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Сетка", style = MaterialTheme.typography.labelMedium)
+                Slider(
+                    value = columns.toFloat(),
+                    onValueChange = { columns = it.toInt().coerceIn(2, 6) },
+                    valueRange = 2f..6f,
+                    steps = 3,
+                    modifier = Modifier.weight(1f).padding(horizontal = 10.dp)
+                )
+                Text("$columns", style = MaterialTheme.typography.labelMedium)
+            }
+        }
         if (memories.isNotEmpty()) {
             item(span = { GridItemSpan(columns) }) {
                 LazyRow(
@@ -197,16 +212,20 @@ fun PhotosTimelineScreen(
                             animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing)),
                             label = "photoSyncRotation"
                         )
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Синхронизация",
-                            tint = Color.White,
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(6.dp)
-                                .size(18.dp)
-                                .graphicsLayer { rotationZ = rotation }
-                        )
+                        Box(Modifier.align(Alignment.BottomEnd).padding(5.dp).size(24.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.fillMaxSize(),
+                                strokeWidth = 2.dp,
+                                color = Color.White,
+                                trackColor = Color.White.copy(alpha = 0.35f)
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Синхронизация",
+                                tint = Color.White,
+                                modifier = Modifier.size(13.dp).graphicsLayer { rotationZ = rotation }
+                            )
+                        }
                     } else {
                         Icon(
                             imageVector = Icons.Rounded.CloudQueue,

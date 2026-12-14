@@ -39,6 +39,9 @@ data class WifiSyncConfig(
     val syncInProgress: Boolean = false,
     val syncProgress: Int = 0,
     val syncTotal: Int = 0,
+    val darkTheme: Boolean = false,
+    val syncFailureCount: Int = 0,
+    val syncFailureReason: String = "",
     val syncedPhotoIds: Set<Long> = emptySet(),
     val syncedPhotoHashes: Map<Long, String> = emptyMap()
 )
@@ -101,6 +104,9 @@ class SyncSettingsStore(context: Context) {
                 syncInProgress = obj.optBoolean("syncInProgress", false),
                 syncProgress = obj.optInt("syncProgress", 0),
                 syncTotal = obj.optInt("syncTotal", 0),
+                darkTheme = obj.optBoolean("darkTheme", false),
+                syncFailureCount = obj.optInt("syncFailureCount", 0),
+                syncFailureReason = obj.optString("syncFailureReason", ""),
                 syncedPhotoIds = syncedIds,
                 syncedPhotoHashes = syncedHashes
             )
@@ -129,6 +135,9 @@ class SyncSettingsStore(context: Context) {
             put("syncInProgress", updated.syncInProgress)
             put("syncProgress", updated.syncProgress)
             put("syncTotal", updated.syncTotal)
+            put("darkTheme", updated.darkTheme)
+            put("syncFailureCount", updated.syncFailureCount)
+            put("syncFailureReason", updated.syncFailureReason)
             put("syncedPhotoIds", JSONArray(updated.syncedPhotoIds.toList()))
             put("syncedPhotoHashes", JSONObject().apply {
                 updated.syncedPhotoHashes.forEach { (id, hash) -> put(id.toString(), hash) }

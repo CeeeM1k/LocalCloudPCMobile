@@ -41,11 +41,27 @@ export function PairDeviceModal({
         ...(network?.lanUrls || []),
         window.location.origin,
         ...(network?.appUrl ? [network.appUrl] : []),
-      ].filter(Boolean),
+      ]
+        .filter(Boolean)
+        .map((candidate) => {
+          try {
+            const parsed = new URL(candidate);
+            const ip = parsed.hostname;
+            if (ip === 'localhost' || ip.startsWith('127.') || ip.startsWith('192.')) return parsed.origin;
+            return '';
+          } catch {
+            return '';
+          }
+        })
+        .filter(Boolean),
     ),
   );
 
-  const baseUrl = candidates[selectedUrlIndex] || window.location.origin;
+  const currentOrigin = new URL(window.location.origin);
+  const fallbackBase = currentOrigin.hostname === 'localhost' || currentOrigin.hostname.startsWith('127.') || currentOrigin.hostname.startsWith('192.')
+    ? currentOrigin.origin
+    : `http://127.0.0.1:${currentOrigin.port || '3000'}`;
+  const baseUrl = candidates[selectedUrlIndex] || fallbackBase;
   const qrPairUrl = `${baseUrl}/?pair=1&userId=${encodeURIComponent(currentUser.id)}`;
 
   const handleCopy = async () => {
