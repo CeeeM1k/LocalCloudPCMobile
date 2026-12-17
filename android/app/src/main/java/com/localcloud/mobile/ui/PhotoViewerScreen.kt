@@ -143,7 +143,7 @@ fun PhotoViewerScreen(
                     .navigationBarsPadding()
                     .background(Color.Black.copy(alpha = 0.55f))
                     .padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.EvenlySpread,
+                horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ViewerAction(icon = Icons.Rounded.Info, label = "Сведения") {
