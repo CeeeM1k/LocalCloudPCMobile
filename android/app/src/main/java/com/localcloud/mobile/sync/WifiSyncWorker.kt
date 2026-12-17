@@ -40,6 +40,23 @@ class WifiSyncWorker(
         val handshake = api.handshake(config.pcHostUrl)
         if (handshake.isFailure) return Result.retry()
 
+        // Без токена устройства sync-эндпоинты закрыты. Если токен пропал (истёк),
+        // но код сопряжения сохранён — перепариваемся автоматически.
+        var deviceToken = config.deviceToken
+        if (deviceToken.isBlank() && config.pairingCode.isNotBlank()) {
+            deviceToken = api
+                .pair(config.pcHostUrl, config.pairingCode, config.pairedUserId.ifBlank { null })
+                .getOrNull()
+                .orEmpty()
+            if (deviceToken.isNotBlank()) settingsStore.update { it.copy(deviceToken = deviceToken) }
+        }
+        if (deviceToken.isBlank()) {
+            settingsStore.update {
+                it.copy(syncFailureCount = 1, syncFailureReason = "Устройство не сопряжено: отсканируйте QR-код на компьютере")
+            }
+            return Result.failure()
+        }
+
         val enabledFolderPaths = config.syncFolders.filter { it.enabled }.map { it.path }
         if (enabledFolderPaths.isEmpty()) return Result.success()
 
@@ -81,7 +98,7 @@ class WifiSyncWorker(
             }
         }
 
-        val manifest = runCatching { api.fetchSyncManifest(config.pcHostUrl) }.getOrElse { return Result.retry() }
+        val manifest = runCatching { api.fetchSyncManifest(config.pcHostUrl, deviceToken) }.getOrElse { return Result.retry() }
         val remoteHashes = manifest.physicallyPresentHashes.toMutableSet()
         val syncedIds = config.syncedPhotoIds.toMutableSet()
         val syncedHashes = config.syncedPhotoHashes.toMutableMap()
@@ -91,7 +108,7 @@ class WifiSyncWorker(
         settingsStore.update {
             it.copy(syncInProgress = true, syncProgress = 0, syncTotal = selectedPhotos.size)
         }
-        runCatching { api.reportSyncProgress(config.pcHostUrl, 0, selectedPhotos.size) }
+        runCatching { api.reportSyncProgress(config.pcHostUrl, 0, selectedPhotos.size, deviceToken) }
         var completed = 0
         var allUploaded = true
         val failedReasons = mutableListOf<String>()
@@ -110,7 +127,7 @@ class WifiSyncWorker(
                         syncedHashes[photo.id] = sha
                     } else {
                         val uploaded = runCatching {
-                            api.uploadMediaBytes(config.pcHostUrl, photo.name, photo.mime, photo.folder, bytes)
+                            api.uploadMediaBytes(config.pcHostUrl, photo.name, photo.mime, photo.folder, bytes, deviceToken)
                         }.getOrDefault(false)
                         if (uploaded) {
                             remoteHashes += sha
@@ -140,10 +157,10 @@ class WifiSyncWorker(
                         syncFailureReason = failedReasons.take(3).joinToString("; ")
                     )
                 }
-                runCatching { api.reportSyncProgress(config.pcHostUrl, completed, selectedPhotos.size) }
+                runCatching { api.reportSyncProgress(config.pcHostUrl, completed, selectedPhotos.size, deviceToken) }
                 return Result.retry()
             }
-            val verifiedManifest = runCatching { api.fetchSyncManifest(config.pcHostUrl) }.getOrElse { return Result.retry() }
+            val verifiedManifest = runCatching { api.fetchSyncManifest(config.pcHostUrl, deviceToken) }.getOrElse { return Result.retry() }
             val stillMissing = selectedPhotos.any { photo ->
                 val sha = localHashes[photo.id] ?: return@any true
                 sha !in verifiedManifest.physicallyPresentHashes
@@ -168,13 +185,13 @@ class WifiSyncWorker(
                     syncFailureReason = ""
                 )
             }
-            runCatching { api.reportSyncProgress(config.pcHostUrl, selectedPhotos.size, selectedPhotos.size) }
+            runCatching { api.reportSyncProgress(config.pcHostUrl, selectedPhotos.size, selectedPhotos.size, deviceToken) }
             Result.success()
         } catch (_: Exception) {
             Result.retry()
         } finally {
             settingsStore.update { it.copy(syncInProgress = false) }
-            runCatching { api.reportSyncProgress(config.pcHostUrl, selectedPhotos.size, selectedPhotos.size) }
+            runCatching { api.reportSyncProgress(config.pcHostUrl, selectedPhotos.size, selectedPhotos.size, deviceToken) }
         }
     }
 

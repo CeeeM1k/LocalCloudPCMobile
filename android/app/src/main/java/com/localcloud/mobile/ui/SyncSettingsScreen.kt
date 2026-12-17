@@ -82,6 +82,40 @@ fun SyncSettingsScreen(
         }
     }
 
+    /** Сопряжение по QR с кодом подтверждения: получает токен устройства и сохраняет его. */
+    fun pairAndSave(url: String, code: String, userId: String?) {
+        val normalized = url.trim().trimEnd('/')
+        hostInput = normalized
+        testing = true
+        scope.launch {
+            val result = api.pair(normalized, code, userId)
+            result.fold(
+                onSuccess = { token ->
+                    connected = true
+                    onConnectionChanged(true)
+                    settingsStore.update {
+                        it.copy(
+                            pcHostUrl = normalized,
+                            deviceToken = token,
+                            pairedUserId = userId ?: it.pairedUserId
+                        )
+                    }
+                    connectionMessage = "Устройство сопряжено. Фото будут синхронизироваться автоматически."
+                },
+                onFailure = { error ->
+                    connected = false
+                    onConnectionChanged(false)
+                    connectionMessage = if (error.message?.contains("403") == true) {
+                        "Неверный код подтверждения. Отсканируйте свежий QR-код на компьютере."
+                    } else {
+                        "Не удалось выполнить сопряжение. Проверьте сеть и адрес ПК."
+                    }
+                }
+            )
+            testing = false
+        }
+    }
+
     LaunchedEffect(config.pcHostUrl) {
         if (config.pcHostUrl.isNotBlank()) {
             val result = api.handshake(config.pcHostUrl)
@@ -94,9 +128,9 @@ fun SyncSettingsScreen(
         }
     }
 
-    LaunchedEffect(config.pcHostUrl, connected, config.lastSyncTimestamp) {
+    LaunchedEffect(config.pcHostUrl, connected, config.deviceToken, config.lastSyncTimestamp) {
         if (connected && config.pcHostUrl.isNotBlank()) {
-            runCatching { api.fetchSyncManifest(config.pcHostUrl) }.onSuccess { manifest ->
+            runCatching { api.fetchSyncManifest(config.pcHostUrl, config.deviceToken) }.onSuccess { manifest ->
                 physicalFileCount = manifest.physicalFileCount
                 trackedFileCount = manifest.trackedFileCount
                 missingFileCount = manifest.missingFileCount
@@ -160,14 +194,20 @@ fun SyncSettingsScreen(
                             scanner.startScan()
                                 .addOnSuccessListener { barcode ->
                                     val value = barcode.rawValue.orEmpty()
+                                    val uri = runCatching { android.net.Uri.parse(value) }.getOrNull()
                                     val baseUrl = runCatching {
-                                        val uri = android.net.Uri.parse(value)
-                                        if (uri.scheme in listOf("http", "https") && !uri.host.isNullOrBlank()) {
+                                        if (uri != null && uri.scheme in listOf("http", "https") && !uri.host.isNullOrBlank()) {
                                             "${uri.scheme}://${uri.encodedAuthority}"
                                         } else null
                                     }.getOrNull()
-                                    if (baseUrl != null) testAndSave(baseUrl)
-                                    else connectionMessage = "В QR-коде не найден адрес LocalCloud."
+                                    if (baseUrl == null) {
+                                        connectionMessage = "В QR-коде не найден адрес LocalCloud."
+                                    } else {
+                                        val code = uri.getQueryParameter("code").orEmpty()
+                                        val userId = uri.getQueryParameter("userId")
+                                        if (code.isNotBlank()) pairAndSave(baseUrl, code, userId)
+                                        else testAndSave(baseUrl)
+                                    }
                                 }
                                 .addOnFailureListener { connectionMessage = "Не удалось открыть сканер QR-кода." }
                         }) {

@@ -3,6 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- Базовая CSP: сторонние скрипты запрещены, шрифты — только с Google Fonts.
+         unsafe-inline нужен для inline-скрипта темы и стилей Vite/React. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; form-action 'self'"
+    />
     <title>LocalCloud — Локальное облако и синхронизация фото</title>
     <meta name="description" content="Локальное облачное хранилище фото и файлов для ПК с активной Wi-Fi синхронизацией и подключением по QR-коду." />
     <meta property="og:title" content="LocalCloud — Локальное облако" />

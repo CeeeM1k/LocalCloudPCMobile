@@ -4,6 +4,19 @@ import type { DiscoveredDevice, UserProfile, VaultNetworkInfo } from '../types/v
 import { formatShortDate } from '../lib/format';
 import { QrCodeBlock } from './QrCodeBlock';
 
+// Loopback и приватные подсети RFC1918: 127/8, 10/8, 172.16/12, 192.168/16.
+export function isPrivateLanHost(hostname: string): boolean {
+  if (!hostname) return false;
+  if (hostname === 'localhost' || hostname === '::1' || hostname.startsWith('127.')) return true;
+  if (hostname.startsWith('10.') || hostname.startsWith('192.168.')) return true;
+  const m = /^172\.(\d+)\./.exec(hostname);
+  if (m) {
+    const second = Number(m[1]);
+    return second >= 16 && second <= 31;
+  }
+  return false;
+}
+
 interface PairDeviceModalProps {
   open: boolean;
   network: VaultNetworkInfo | null;
@@ -47,7 +60,7 @@ export function PairDeviceModal({
           try {
             const parsed = new URL(candidate);
             const ip = parsed.hostname;
-            if (ip === 'localhost' || ip.startsWith('127.') || ip.startsWith('192.')) return parsed.origin;
+            if (isPrivateLanHost(ip)) return parsed.origin;
             return '';
           } catch {
             return '';
@@ -58,11 +71,11 @@ export function PairDeviceModal({
   );
 
   const currentOrigin = new URL(window.location.origin);
-  const fallbackBase = currentOrigin.hostname === 'localhost' || currentOrigin.hostname.startsWith('127.') || currentOrigin.hostname.startsWith('192.')
+  const fallbackBase = isPrivateLanHost(currentOrigin.hostname)
     ? currentOrigin.origin
     : `http://127.0.0.1:${currentOrigin.port || '3000'}`;
   const baseUrl = candidates[selectedUrlIndex] || fallbackBase;
-  const qrPairUrl = `${baseUrl}/?pair=1&userId=${encodeURIComponent(currentUser.id)}`;
+  const qrPairUrl = `${baseUrl}/?pair=1&userId=${encodeURIComponent(currentUser.id)}&code=${encodeURIComponent(pairingCode)}`;
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(qrPairUrl);

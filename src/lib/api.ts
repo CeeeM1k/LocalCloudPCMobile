@@ -132,11 +132,15 @@ export async function scanNetworkDevices(): Promise<{ devices: DiscoveredDevice[
   return (await res.json()) as { devices: DiscoveredDevice[]; network: VaultNetworkInfo };
 }
 
-export async function pingPairingDevice(userId?: string, deviceName?: string): Promise<void> {
+export async function pingPairingDevice(
+  code?: string,
+  userId?: string,
+  deviceName?: string,
+): Promise<void> {
   await fetch('/api/pair/ping', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ userId, deviceName }),
+    body: JSON.stringify({ code, userId, deviceName }),
   }).catch(() => {});
 }
 

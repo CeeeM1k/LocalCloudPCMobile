@@ -13,6 +13,41 @@ let tray = null;
 let shutdownStarted = false;
 let preferences = { minimizeToTray: true, launchAtStartup: false };
 
+// --- Single instance --------------------------------------------------------
+// A second launch must not start a second server on the same port: focus the
+// existing window instead.
+const gotTheLock = app.requestSingleInstanceLock();
+if (!gotTheLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!mainWindow) createWindow();
+    if (!mainWindow) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  });
+}
+
+// --- Crash safety -----------------------------------------------------------
+// Log unexpected failures to userData instead of dying silently.
+function logDesktopCrash(kind, error) {
+  try {
+    const logDir = path.join(app.getPath('userData'), 'logs');
+    fs.mkdirSync(logDir, { recursive: true });
+    const detail = error instanceof Error ? error.stack || error.message : String(error);
+    fs.appendFileSync(
+      path.join(logDir, 'desktop-error.log'),
+      `[${new Date().toISOString()}] ${kind}: ${detail}\n`,
+    );
+  } catch {
+    // If logging itself fails, there is nothing else we can do.
+  }
+}
+
+process.on('uncaughtException', (error) => logDesktopCrash('uncaughtException', error));
+process.on('unhandledRejection', (reason) => logDesktopCrash('unhandledRejection', reason));
+
 function preferencesPath() {
   return path.join(app.getPath('userData'), 'desktop-settings.json');
 }
@@ -75,6 +110,13 @@ function startLocalServer() {
     port: PORT,
     txt: { protocol: 'wifi-sync-v2' },
   });
+
+  serverProc.on('exit', (code, signal) => {
+    if (app.isQuitting || shutdownStarted) return;
+    if (code !== 0 && code !== null) {
+      logDesktopCrash('server-exit', new Error(`Local server exited with code ${code} (signal ${signal})`));
+    }
+  });
 }
 
 function waitForServer(retries = 80) {
@@ -120,7 +162,25 @@ function createWindow({ show = true } = {}) {
     },
   });
   mainWindow.setMenu(null);
-  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // New windows and external links open in the system browser, never inside
+  // the app shell.
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    const isLocal = url.startsWith(`http://127.0.0.1:${PORT}`) || url.startsWith('data:text/html');
+    if (!isLocal) {
+      event.preventDefault();
+      if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    }
+  });
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    if (details.reason && details.reason !== 'clean-exit') {
+      logDesktopCrash('render-process-gone', new Error(`Renderer gone: ${details.reason}`));
+      mainWindow.reload();
+    }
+  });
 
   mainWindow.on('close', (e) => {
     if (!app.isQuitting && preferences.minimizeToTray && tray) {

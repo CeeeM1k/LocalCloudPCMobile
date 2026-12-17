@@ -402,7 +402,7 @@ function getNetworkInfo() {
       if (
         iface.family === 'IPv4' &&
         !iface.internal &&
-        (iface.address.startsWith('127.') || iface.address.startsWith('192.'))
+        isPrivateLanAddress(iface.address)
       ) {
         lanUrls.push(`http://${iface.address}:${PORT}`);
       }
@@ -566,6 +566,20 @@ function isLoopbackRequest(req: Request): boolean {
 function requireHostRequest(req: Request, res: Response): boolean {
   if (isLoopbackRequest(req)) return true;
   res.status(403).json({ error: 'This action is only allowed from the PC host.' });
+  return false;
+}
+
+// True for loopback and RFC1918 private LAN addresses (127/8, 10/8, 172.16/12, 192.168/16).
+function isPrivateLanAddress(ip: string): boolean {
+  if (!ip) return false;
+  if (ip === '::1' || ip.startsWith('127.')) return true;
+  if (ip.startsWith('10.')) return true;
+  if (ip.startsWith('192.168.')) return true;
+  const m = /^172\.(\d+)\./.exec(ip);
+  if (m) {
+    const second = Number(m[1]);
+    return second >= 16 && second <= 31;
+  }
   return false;
 }
 
@@ -776,16 +790,62 @@ function hasWebSession(req: Request, db: VaultDatabase): boolean {
   return safeEqual(signature, expected);
 }
 
-// Requests that paired phones need before they have a browser session.
+// --- Device pairing tokens ---------------------------------------------------
+// Phones pair once with the 6-digit code shown on the PC (QR or manually) and
+// receive a signed device token. Sync endpoints accept that token instead of a
+// spoofable X-User-Id header.
+const DEVICE_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+
+function issueDeviceToken(userId: string, db: VaultDatabase): { token: string; expiresAt: number } {
+  const expiresAt = Date.now() + DEVICE_TOKEN_TTL_MS;
+  const uidB64 = Buffer.from(userId, 'utf8').toString('base64url');
+  const sig = signValue(`pair-token:${expiresAt}:${userId}:${db.syncSettings.pairingCode}`);
+  return { token: `dt.${expiresAt}.${uidB64}.${sig}`, expiresAt };
+}
+
+function verifyDeviceToken(req: Request, db: VaultDatabase): string | null {
+  const raw = req.header('X-Device-Token') || '';
+  const match = /^dt\.(\d+)\.([^.\s]+)\.([0-9a-f]{64})$/.exec(raw);
+  if (!match) return null;
+  const expiresAt = Number(match[1]);
+  if (!Number.isFinite(expiresAt) || expiresAt < Date.now()) return null;
+  let userId = '';
+  try {
+    userId = Buffer.from(match[2], 'base64url').toString('utf8');
+  } catch {
+    return null;
+  }
+  const sig = signValue(`pair-token:${expiresAt}:${userId}:${db.syncSettings.pairingCode}`);
+  if (!safeEqual(match[3], sig)) return null;
+  return db.users.some((u) => u.id === userId) ? userId : null;
+}
+
+// Sync endpoints accept: a valid device token, the PC host itself, or a logged-in
+// browser session. Everything else is rejected — X-User-Id alone is never enough.
+function resolveDeviceOrHostUser(req: Request, db: VaultDatabase): string | null {
+  const tokenUser = verifyDeviceToken(req, db);
+  if (tokenUser) return tokenUser;
+  if (isLoopbackRequest(req) || hasWebSession(req, db)) {
+    return resolveUserId(db, req) || null;
+  }
+  return null;
+}
+
+function requireSyncAuth(req: Request, res: Response, db: VaultDatabase): string | null {
+  const userId = resolveDeviceOrHostUser(req, db);
+  if (userId) return userId;
+  res.status(401).json({ error: 'Authentication required.', code: 'auth_required' });
+  return null;
+}
+
+// Requests that need no authentication at all. Everything else requires the PC
+// host (loopback), a browser session, or a signed device token from pairing.
 function isPublicApiPath(req: Request): boolean {
   const p = req.path;
   if (p === '/api/health') return true;
   if (p.startsWith('/api/session')) return true;
   if (p === '/api/sync/handshake') return true;
-  if (p === '/api/sync/manifest') return true;
-  if (p === '/api/sync/progress') return true;
   if (p === '/api/pair/ping') return true;
-  if (p === '/api/files/upload' && req.method === 'POST') return true;
   if (p.startsWith('/api/share/')) return true;
   // /api/vault is handled separately: unauthenticated clients only get the user list.
   if (p === '/api/vault' && req.method === 'GET') return true;
@@ -797,11 +857,9 @@ function recordPeerFromRequest(
   db: VaultDatabase,
   opts?: { userId?: string; deviceName?: string; platform?: DiscoveredDevice['platform'] },
 ): void {
-  const rawIp =
-    (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
-    req.socket.remoteAddress ||
-    '127.0.0.1';
-  const ip = rawIp.replace(/^::ffff:/, '');
+  // Socket address only: X-Forwarded-For is client-controlled and would let any
+  // LAN device spoof its identity in the peer list.
+  const ip = (req.socket.remoteAddress || '').replace(/^::ffff:/, '') || '127.0.0.1';
   const ua = (req.header('user-agent') || '').toLowerCase();
   const explicitName = req.header('X-Device-Name') || opts?.deviceName;
   const platform: DiscoveredDevice['platform'] =
@@ -853,7 +911,7 @@ function getDiscoveredDevicesList(db: VaultDatabase): DiscoveredDevice[] {
   });
 
   for (const peer of activePeers.values()) {
-    if (!(peer.ip.startsWith('127.') || peer.ip.startsWith('192.'))) continue;
+    if (!isPrivateLanAddress(peer.ip)) continue;
     const ageMs = now - new Date(peer.lastSeenAt).getTime();
     if (ageMs < 1000 * 60 * 30) {
       list.push({ ...peer, online: ageMs < 1000 * 60 * 5 });
@@ -873,7 +931,7 @@ async function scanLocalNetworkDevices(db: VaultDatabase): Promise<DiscoveredDev
       if (
         iface.family === 'IPv4' &&
         !iface.internal &&
-        (iface.address.startsWith('127.') || iface.address.startsWith('192.'))
+        isPrivateLanAddress(iface.address)
       ) {
         ownIps.add(iface.address);
         const parts = iface.address.split('.');
@@ -1151,12 +1209,20 @@ async function startServer() {
   const app = express();
   const liveSyncProgress = new Map<string, { progress: number; total: number; updatedAt: number }>();
 
-  // Protect gallery data from other devices on the LAN. Paired phones use the
-  // public sync endpoints, while browsers must log in with the web password.
+  // Never let browsers sniff responses into executable content types.
+  app.use((_req: Request, res: Response, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    next();
+  });
+
+  // Protect gallery data from other devices on the LAN. Paired phones present a
+  // signed device token (issued by /api/pair/ping), browsers must log in with
+  // the web password, and the PC host itself is always trusted.
   app.use((req: Request, res: Response, next) => {
     if (!req.path.startsWith('/api/')) return next();
     if (isPublicApiPath(req)) return next();
     const db = readDb();
+    if (verifyDeviceToken(req, db)) return next();
     if (isLoopbackRequest(req) || hasWebSession(req, db)) return next();
     res.status(401).json({ error: 'Authentication required.', code: 'auth_required' });
   });
@@ -1413,7 +1479,7 @@ async function startServer() {
                   : ext === '.txt'
                     ? 'text/plain'
                     : 'image/jpeg';
-        const id = `fil-${crypto.randomUUID().slice(0, 8)}`;
+        const id = `fil-${crypto.randomUUID()}`;
         const diskName = `${id}${ext}`;
         fs.writeFileSync(path.join(FILES_DIR, diskName), buf);
         db.files.unshift({
@@ -1470,6 +1536,23 @@ async function startServer() {
 
   app.post('/api/pair/ping', express.json(), (req: Request, res: Response) => {
     const db = readDb();
+    const hostCaller = isLoopbackRequest(req) || hasWebSession(req, db);
+    const code =
+      (typeof req.body?.code === 'string' && req.body.code.trim()) ||
+      (req.header('X-Pairing-Code') || '').trim();
+    if (!hostCaller) {
+      // Remote devices must prove they saw the PC screen: the 6-digit pairing code.
+      if (isAuthRateLimited(req, 'pair')) {
+        res.status(429).json({ error: 'Слишком много попыток. Повторите позже.' });
+        return;
+      }
+      if (!code || !safeEqual(code, db.syncSettings.pairingCode)) {
+        noteAuthFailure(req, 'pair');
+        res.status(403).json({ error: 'Неверный код подтверждения.', code: 'bad_pair_code' });
+        return;
+      }
+      clearAuthFailures(req, 'pair');
+    }
     const userId = resolveUserId(db, req);
     if (!userId) {
       res.status(404).json({ error: 'Пользователь не найден.' });
@@ -1477,16 +1560,21 @@ async function startServer() {
     }
     const deviceName = typeof req.body?.deviceName === 'string' ? req.body.deviceName.trim() : undefined;
     recordPeerFromRequest(req, db, { userId, deviceName });
+    const issued = hostCaller ? null : issueDeviceToken(userId, db);
     broadcastSyncEvent('peer_connected');
     res.json({
       ok: true,
       userId,
+      deviceToken: issued?.token ?? null,
+      expiresAt: issued?.expiresAt ?? null,
       devices: getDiscoveredDevicesList(db),
     });
   });
 
   // --- Wi-Fi Sync Protocol Endpoints (localcloud PC host compatible) ---
   app.get('/api/sync/events', (req: Request, res: Response) => {
+    const db = readDb();
+    if (!requireSyncAuth(req, res, db)) return;
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
@@ -1533,11 +1621,8 @@ async function startServer() {
 
   app.get('/api/sync/manifest', (req: Request, res: Response) => {
     const db = readDb();
-    const ownerId = resolveUserId(db, req);
-    if (!ownerId) {
-      res.status(404).json({ error: 'Пользователь не найден.' });
-      return;
-    }
+    const ownerId = requireSyncAuth(req, res, db);
+    if (!ownerId) return;
     recordPeerFromRequest(req, db, { userId: ownerId });
     const owner = db.users.find((u) => u.id === ownerId);
     const files = db.files
@@ -1563,8 +1648,8 @@ async function startServer() {
 
   app.post('/api/sync/progress', express.json(), (req: Request, res: Response) => {
     const db = readDb();
-    const ownerId = resolveUserId(db, req);
-    if (!ownerId) return res.status(404).json({ error: 'Пользователь не найден.' });
+    const ownerId = requireSyncAuth(req, res, db);
+    if (!ownerId) return;
     const progress = Math.max(0, Number(req.body?.progress) || 0);
     const total = Math.max(0, Number(req.body?.total) || 0);
     liveSyncProgress.set(ownerId, { progress, total, updatedAt: Date.now() });
@@ -1573,8 +1658,9 @@ async function startServer() {
 
   app.get('/api/sync/progress', (req: Request, res: Response) => {
     const db = readDb();
-    const ownerId = resolveUserId(db, req);
-    const value = ownerId ? liveSyncProgress.get(ownerId) : undefined;
+    const ownerId = requireSyncAuth(req, res, db);
+    if (!ownerId) return;
+    const value = liveSyncProgress.get(ownerId);
     const active = Boolean(value && Date.now() - value.updatedAt < 15_000 && value.progress < value.total);
     res.json({ active, progress: value?.progress || 0, total: value?.total || 0 });
   });
@@ -1625,7 +1711,7 @@ async function startServer() {
           syncedFiles += 1;
           transferredBytes += file.size;
         db.syncLogs.unshift({
-          id: `log-${crypto.randomUUID().slice(0, 8)}`,
+          id: `log-${crypto.randomUUID()}`,
           ownerId,
           fileId: file.id,
           fileName: file.name,
@@ -1663,7 +1749,7 @@ async function startServer() {
     const db = readDb();
     const ownerId = resolveUserId(db, req);
     const album: StoredAlbum = {
-      id: `alb-${crypto.randomUUID().slice(0, 8)}`,
+      id: `alb-${crypto.randomUUID()}`,
       ownerId,
       name,
       coverFileId: fileIds[0] || null,
@@ -1798,7 +1884,7 @@ async function startServer() {
     const db = readDb();
     const ownerId = resolveUserId(db, req);
     const folder: StoredFolder = {
-      id: `fld-${crypto.randomUUID().slice(0, 8)}`,
+      id: `fld-${crypto.randomUUID()}`,
       ownerId,
       name,
       parentId,
@@ -1876,14 +1962,11 @@ async function startServer() {
       const sha = sha256Buffer(buffer);
 
       const db = readDb();
-      const ownerId = resolveUserId(db, req);
+      const ownerId = requireSyncAuth(req, res, db);
+      if (!ownerId) return;
       const ownerProfile = db.users.find((u) => u.id === ownerId);
       recordPeerFromRequest(req, db, { userId: ownerId });
 
-      if (!ownerId) {
-        res.status(404).json({ error: 'Пользователь не найден.' });
-        return;
-      }
       if (folderId && !db.folders.some((f) => f.id === folderId && f.ownerId === ownerId)) {
         res.status(400).json({ error: 'Целевая папка не найдена.' });
         return;
@@ -1913,7 +1996,7 @@ async function startServer() {
         res.status(500).json({ error: 'Не удалось сохранить файл в папку синхронизации на ПК.' });
         return;
       }
-      const id = `fil-${crypto.randomUUID().slice(0, 8)}`;
+      const id = `fil-${crypto.randomUUID()}`;
       const ext = getSafeExtension(name, mimeType);
       const diskName = `${id}${ext}`;
       const filePath = path.join(FILES_DIR, diskName);
@@ -1957,7 +2040,7 @@ async function startServer() {
       db.files.unshift(newFile);
       if (syncState === 'synced') {
         db.syncLogs.unshift({
-          id: `log-${crypto.randomUUID().slice(0, 8)}`,
+          id: `log-${crypto.randomUUID()}`,
           ownerId,
           fileId: id,
           fileName: name,
@@ -1995,7 +2078,7 @@ async function startServer() {
       res.status(404).json({ error: 'Пользователь не найден.' });
       return;
     }
-    const id = `fil-${crypto.randomUUID().slice(0, 8)}`;
+    const id = `fil-${crypto.randomUUID()}`;
     const ext = getSafeExtension(name, mimeType);
     const diskName = `${id}${ext}`;
     const filePath = path.join(FILES_DIR, diskName);
@@ -2060,7 +2143,7 @@ async function startServer() {
       if (action === 'sync') {
         file.syncState = 'synced';
         db.syncLogs.unshift({
-          id: `log-${crypto.randomUUID().slice(0, 8)}`,
+          id: `log-${crypto.randomUUID()}`,
           ownerId,
           fileId: file.id,
           fileName: file.name,
@@ -2098,8 +2181,11 @@ async function startServer() {
       return;
     }
 
-    res.setHeader('Content-Type', file.mimeType || 'application/octet-stream');
-    const disposition = req.query.download === '1' ? 'attachment' : 'inline';
+    const mime = file.mimeType || 'application/octet-stream';
+    res.setHeader('Content-Type', mime);
+    // HTML/SVG can execute scripts when rendered inline — always force download.
+    const scriptable = /^(text\/html|image\/svg\+xml)/i.test(mime);
+    const disposition = req.query.download === '1' || scriptable ? 'attachment' : 'inline';
     const encodedName = encodeURIComponent(file.name);
     res.setHeader('Content-Disposition', `${disposition}; filename*=UTF-8''${encodedName}`);
     fs.createReadStream(filePath).pipe(res);
@@ -2309,8 +2395,11 @@ async function startServer() {
       res.status(404).json({ error: 'Shared file missing.' });
       return;
     }
-    res.setHeader('Content-Type', file.mimeType || 'application/octet-stream');
-    const disposition = req.query.download === '1' ? 'attachment' : 'inline';
+    const mime = file.mimeType || 'application/octet-stream';
+    res.setHeader('Content-Type', mime);
+    // HTML/SVG can execute scripts when rendered inline — always force download.
+    const scriptable = /^(text\/html|image\/svg\+xml)/i.test(mime);
+    const disposition = req.query.download === '1' || scriptable ? 'attachment' : 'inline';
     const encodedName = encodeURIComponent(file.name);
     res.setHeader('Content-Disposition', `${disposition}; filename*=UTF-8''${encodedName}`);
     fs.createReadStream(filePath).pipe(res);
@@ -2354,7 +2443,6 @@ async function startServer() {
       'tsconfig.json',
       'vite.config.ts',
       'index.html',
-      'metadata.json',
     ];
     const entries: Array<{ name: string; data: Buffer }> = [
       ...collectZipEntries(DESKTOP_DIR, APP_ROOT, prefix),

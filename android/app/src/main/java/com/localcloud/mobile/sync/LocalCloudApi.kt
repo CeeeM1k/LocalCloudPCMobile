@@ -1,5 +1,6 @@
 package com.localcloud.mobile.sync
 
+import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -31,6 +32,8 @@ class LocalCloudApi {
         .writeTimeout(120, TimeUnit.SECONDS)
         .build()
 
+    private val deviceName: String get() = "Android (${Build.MODEL})"
+
     suspend fun handshake(baseUrl: String): Result<HandshakeResponse> = withContext(Dispatchers.IO) {
         runCatching {
             val clean = baseUrl.trimEnd('/')
@@ -47,9 +50,36 @@ class LocalCloudApi {
         }
     }
 
-    suspend fun fetchSyncManifest(baseUrl: String): SyncManifest = withContext(Dispatchers.IO) {
+    /**
+     * Сопряжение с ПК: отправляет код подтверждения с экрана компьютера и
+     * возвращает подписанный токен устройства для последующих sync-запросов.
+     */
+    suspend fun pair(baseUrl: String, code: String, userId: String? = null): Result<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val clean = baseUrl.trimEnd('/')
+                val body = JSONObject().put("code", code).put("deviceName", deviceName)
+                if (!userId.isNullOrBlank()) body.put("userId", userId)
+                val req = Request.Builder()
+                    .url("$clean/api/pair/ping")
+                    .header("X-Device-Name", deviceName)
+                    .post(body.toString().toRequestBody("application/json".toMediaType()))
+                    .build()
+                client.newCall(req).execute().use { res ->
+                    val text = res.body?.string().orEmpty()
+                    check(res.isSuccessful) { "HTTP ${res.code}" }
+                    val token = JSONObject(text).optString("deviceToken")
+                    check(token.isNotBlank()) { "Сервер не выдал токен устройства." }
+                    token
+                }
+            }
+        }
+
+    suspend fun fetchSyncManifest(baseUrl: String, deviceToken: String = ""): SyncManifest = withContext(Dispatchers.IO) {
         val clean = baseUrl.trimEnd('/')
-        val req = Request.Builder().url("$clean/api/sync/manifest").get().build()
+        val req = Request.Builder().url("$clean/api/sync/manifest").apply {
+            if (deviceToken.isNotBlank()) header("X-Device-Token", deviceToken)
+        }.get().build()
         client.newCall(req).execute().use { res ->
             check(res.isSuccessful) { "Manifest HTTP ${res.code}" }
             val obj = JSONObject(res.body?.string().orEmpty())
@@ -82,10 +112,12 @@ class LocalCloudApi {
     suspend fun fetchRemoteHashes(baseUrl: String): Set<String> =
         fetchSyncManifest(baseUrl).physicallyPresentHashes
 
-    suspend fun reportSyncProgress(baseUrl: String, progress: Int, total: Int) = withContext(Dispatchers.IO) {
+    suspend fun reportSyncProgress(baseUrl: String, progress: Int, total: Int, deviceToken: String = "") = withContext(Dispatchers.IO) {
         val body = JSONObject().put("progress", progress).put("total", total)
             .toString().toRequestBody("application/json".toMediaType())
-        val request = Request.Builder().url("${baseUrl.trimEnd('/')}/api/sync/progress").post(body).build()
+        val request = Request.Builder().url("${baseUrl.trimEnd('/')}/api/sync/progress").apply {
+            if (deviceToken.isNotBlank()) header("X-Device-Token", deviceToken)
+        }.post(body).build()
         client.newCall(request).execute().use { check(it.isSuccessful) }
     }
 
@@ -94,7 +126,8 @@ class LocalCloudApi {
         fileName: String,
         mimeType: String,
         deviceFolder: String,
-        bytes: ByteArray
+        bytes: ByteArray,
+        deviceToken: String = ""
     ): Boolean = withContext(Dispatchers.IO) {
         val clean = baseUrl.trimEnd('/')
         val encodedName = URLEncoder.encode(fileName, "UTF-8")
@@ -104,6 +137,7 @@ class LocalCloudApi {
             .header("X-File-Name", encodedName)
             .header("X-Mime-Type", mimeType)
             .header("X-Device-Folder", deviceFolder)
+            .apply { if (deviceToken.isNotBlank()) header("X-Device-Token", deviceToken) }
             .post(body)
             .build()
 

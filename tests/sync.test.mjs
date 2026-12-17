@@ -7,6 +7,16 @@ import test from 'node:test';
 
 const BASE_URL = process.env.TEST_BASE_URL || 'http://127.0.0.1:3000';
 
+// LAN-client simulation only works when the server was started with
+// LOCALCLOUD_TEST_REMOTE_HEADER=1 (see CI). Without it every request looks like
+// it comes from the PC host, so remote-specific assertions are skipped.
+const REMOTE_MODE = process.env.LOCALCLOUD_TEST_REMOTE_HEADER === '1';
+
+function remote(pathname, init = {}) {
+  const headers = { ...(init.headers || {}), 'X-Test-Remote-Addr': '192.168.1.99' };
+  return fetch(`${BASE_URL}${pathname}`, { ...init, headers });
+}
+
 test('LocalCloud Multi-User Sync, Folder Switching & Network Discovery', async (t) => {
   let uploadedFileId = null;
   let user2Id = null;
@@ -167,7 +177,7 @@ test('LocalCloud Multi-User Sync, Folder Switching & Network Discovery', async (
     assert.equal(downloadedSha, expectedSha);
   });
 
-  await t.test('4. Active network device discovery & QR pairing check-in', async () => {
+  await t.test('4. Active network device discovery & QR pairing with confirmation code', async () => {
     const pingRes = await fetch(`${BASE_URL}/api/pair/ping`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -183,6 +193,72 @@ test('LocalCloud Multi-User Sync, Folder Switching & Network Discovery', async (
     const discoverData = await discoverRes.json();
     assert.ok(Array.isArray(discoverData.devices));
     assert.ok(discoverData.devices.some((d) => d.online));
+
+    if (!REMOTE_MODE) {
+      t.skip('pairing-code flow requires LOCALCLOUD_TEST_REMOTE_HEADER=1');
+      return;
+    }
+
+    // The host reads the 6-digit pairing code shown on its screen.
+    const settingsRes = await fetch(`${BASE_URL}/api/sync/settings`);
+    assert.equal(settingsRes.status, 200);
+    const pairingCode = (await settingsRes.json()).syncSettings.pairingCode;
+    assert.match(pairingCode, /^\d{6}$/);
+
+    // A phone without the confirmation code is rejected...
+    const wrongCode = ['000000', '999999'].includes(pairingCode) ? '111111' : '000000';
+    const badPair = await remote('/api/pair/ping', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: wrongCode, userId: user2Id, deviceName: 'Pixel-Test-Phone' }),
+    });
+    assert.equal(badPair.status, 403);
+    assert.equal((await badPair.json()).code, 'bad_pair_code');
+
+    // ...and so is any sync request that only spoofs X-User-Id.
+    const spoofed = await remote(`/api/sync/manifest?userId=${user2Id}`);
+    assert.equal(spoofed.status, 401, 'X-User-Id alone must not authorize remote devices');
+
+    // With the code the phone receives a signed device token.
+    const pairRes = await remote('/api/pair/ping', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: pairingCode, userId: user2Id, deviceName: 'Pixel-Test-Phone' }),
+    });
+    assert.equal(pairRes.status, 200);
+    const pairData = await pairRes.json();
+    assert.equal(pairData.ok, true);
+    assert.ok(pairData.deviceToken?.startsWith('dt.'), 'pairing must issue a device token');
+    const deviceToken = pairData.deviceToken;
+
+    // The token — not a spoofable header — authorizes uploads and manifest reads.
+    const bytes = Buffer.from(`paired-phone-probe-${Date.now()}-${Math.random()}`, 'utf8');
+    const upRes = await remote('/api/files/upload', {
+      method: 'POST',
+      headers: {
+        'X-Device-Token': deviceToken,
+        'X-File-Name': encodeURIComponent('paired-probe.jpg'),
+        'X-Mime-Type': 'image/jpeg',
+        'X-Device-Folder': 'DCIM/Camera',
+      },
+      body: bytes,
+    });
+    assert.equal(upRes.status, 201);
+    const pairedFile = (await upRes.json()).file;
+    assert.equal(pairedFile.ownerId, user2Id, 'the device token decides the owner');
+
+    const pairedManifest = await remote(`/api/sync/manifest?userId=${user2Id}`, {
+      headers: { 'X-Device-Token': deviceToken },
+    });
+    assert.equal(pairedManifest.status, 200);
+    assert.ok((await pairedManifest.json()).files.some((f) => f.id === pairedFile.id));
+
+    // Host cleans up the probe file.
+    const delRes = await fetch(`${BASE_URL}/api/files/${pairedFile.id}?permanent=true`, {
+      method: 'DELETE',
+      headers: { 'X-User-Id': user2Id },
+    });
+    assert.equal(delRes.status, 200);
   });
 
   await t.test('5. Android APK & Windows EXE build archives export cleanly', async () => {
@@ -351,10 +427,10 @@ test('LocalCloud Multi-User Sync, Folder Switching & Network Discovery', async (
   });
 
   await t.test('9. Security: LAN visitors need the web password to read the gallery', async () => {
-    const remote = (path, init = {}) => {
-      const headers = { ...(init.headers || {}), 'X-Test-Remote-Addr': '192.168.1.99' };
-      return fetch(`${BASE_URL}${path}`, { ...init, headers });
-    };
+    if (!REMOTE_MODE) {
+      t.skip('requires LOCALCLOUD_TEST_REMOTE_HEADER=1 to simulate LAN clients');
+      return;
+    }
 
     const authUpload = await fetch(`${BASE_URL}/api/files/upload`, {
       method: 'POST',

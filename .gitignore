@@ -5,7 +5,6 @@ coverage/
 .DS_Store
 *.log
 .env*
-!.env.example
 vault-data/
 desktop/server.cjs
 desktop/dist-exe/

@@ -134,7 +134,7 @@ export function SyncSettingsPanel({
     }
   };
 
-  const activePairUrl = `${network?.lanUrls[0] || window.location.origin}/?pair=1&userId=${encodeURIComponent(currentUser.id)}`;
+  const activePairUrl = `${network?.lanUrls[0] || window.location.origin}/?pair=1&userId=${encodeURIComponent(currentUser.id)}&code=${encodeURIComponent(settings.pairingCode || '')}`;
 
   return (
     <div className="space-y-6 max-w-5xl">

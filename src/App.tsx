@@ -91,6 +91,7 @@ export default function App() {
   const params = new URLSearchParams(window.location.search);
   const initialShareToken = params.get('share');
   const pairUserParam = params.get('userId');
+  const pairCodeParam = params.get('code');
   const isPairArrival = params.get('pair') === '1';
 
   const [shareToken, setShareToken] = useState<string | null>(initialShareToken);
@@ -196,24 +197,31 @@ export default function App() {
 
   useEffect(() => {
     if (isPairArrival) {
-      pingPairingDevice(pairUserParam || undefined);
+      void pingPairingDevice(pairCodeParam || undefined, pairUserParam || undefined);
       showToast('Устройство подключено к локальному облаку');
       const cleanUrl = window.location.pathname;
       window.history.replaceState({}, '', cleanUrl);
     }
-  }, [isPairArrival, pairUserParam, showToast]);
+  }, [isPairArrival, pairCodeParam, pairUserParam, showToast]);
 
-  // Поток реального времени SSE от сервера
+  // Поток реального времени SSE от сервера.
+  // refreshVault меняется вместе со снапшотом — держим его в ref, чтобы
+  // EventSource не переподключался на каждое обновление хранилища.
+  const refreshVaultRef = useRef(refreshVault);
+  useEffect(() => {
+    refreshVaultRef.current = refreshVault;
+  }, [refreshVault]);
+
   useEffect(() => {
     if (shareToken) return;
     const evtSource = new EventSource('/api/sync/events');
     evtSource.addEventListener('vault_updated', () => {
-      refreshVault();
+      refreshVaultRef.current();
     });
     return () => {
       evtSource.close();
     };
-  }, [shareToken, refreshVault]);
+  }, [shareToken]);
 
   useEffect(() => {
     const poll = async () => {
@@ -1656,7 +1664,7 @@ export default function App() {
         open={pairOpen}
         network={snapshot?.network || null}
         currentUser={currentUser}
-        pairingCode={syncSettings?.pairingCode || '482910'}
+        pairingCode={syncSettings?.pairingCode || ''}
         discoveredDevices={snapshot?.discoveredDevices || []}
         onScanNetwork={handleScanNetwork}
         onClose={() => setPairOpen(false)}

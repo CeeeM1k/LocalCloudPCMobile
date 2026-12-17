@@ -21,9 +21,11 @@ data class WifiSyncConfig(
     val pcHostUrl: String = "",
     val pcDeviceName: String = "PC LocalCloud Host",
     val pairingCode: String = "",
+    val deviceToken: String = "",
+    val pairedUserId: String = "",
     val discoveryMdns: Boolean = true,
     val wifiOnly: Boolean = true,
-    val allowedSsids: List<String> = listOf("Home-WiFi-5G"),
+    val allowedSsids: List<String> = emptyList(),
     val chargingOnly: Boolean = false,
     val minBatteryPercent: Int = 20,
     val uploadQuality: UploadQuality = UploadQuality.ORIGINAL,
@@ -91,6 +93,8 @@ class SyncSettingsStore(context: Context) {
                 pcHostUrl = obj.optString("pcHostUrl", ""),
                 pcDeviceName = obj.optString("pcDeviceName", "PC LocalCloud Host"),
                 pairingCode = obj.optString("pairingCode", ""),
+                deviceToken = obj.optString("deviceToken", ""),
+                pairedUserId = obj.optString("pairedUserId", ""),
                 discoveryMdns = obj.optBoolean("discoveryMdns", true),
                 wifiOnly = obj.optBoolean("wifiOnly", true),
                 allowedSsids = ssids,
@@ -123,6 +127,8 @@ class SyncSettingsStore(context: Context) {
             put("pcHostUrl", updated.pcHostUrl)
             put("pcDeviceName", updated.pcDeviceName)
             put("pairingCode", updated.pairingCode)
+            put("deviceToken", updated.deviceToken)
+            put("pairedUserId", updated.pairedUserId)
             put("discoveryMdns", updated.discoveryMdns)
             put("wifiOnly", updated.wifiOnly)
             put("allowedSsids", JSONArray(updated.allowedSsids))

@@ -118,9 +118,9 @@ fun LocalCloudApp() {
         pcConnected = config.pcHostUrl.isNotBlank() &&
             api.handshake(config.pcHostUrl).isSuccess
     }
-    LaunchedEffect(config.pcHostUrl, config.lastSyncTimestamp, pcConnected, currentTab) {
+    LaunchedEffect(config.pcHostUrl, config.deviceToken, config.lastSyncTimestamp, pcConnected, currentTab) {
         if (pcConnected) {
-            runCatching { api.fetchSyncManifest(config.pcHostUrl) }
+            runCatching { api.fetchSyncManifest(config.pcHostUrl, config.deviceToken) }
                 .onSuccess {
                     pcMissingFiles = it.missingFileCount
                     physicalPcHashes = it.physicallyPresentHashes
