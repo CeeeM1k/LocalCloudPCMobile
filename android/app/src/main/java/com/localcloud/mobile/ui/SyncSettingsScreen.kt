@@ -203,8 +203,8 @@ fun SyncSettingsScreen(
                                     if (baseUrl == null) {
                                         connectionMessage = "В QR-коде не найден адрес LocalCloud."
                                     } else {
-                                        val code = uri.getQueryParameter("code").orEmpty()
-                                        val userId = uri.getQueryParameter("userId")
+                                        val code = uri?.getQueryParameter("code").orEmpty()
+                                        val userId = uri?.getQueryParameter("userId")
                                         if (code.isNotBlank()) pairAndSave(baseUrl, code, userId)
                                         else testAndSave(baseUrl)
                                     }
