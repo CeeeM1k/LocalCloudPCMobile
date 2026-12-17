@@ -14,6 +14,7 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -23,6 +24,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -37,14 +39,13 @@ import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material.icons.rounded.ViewComfy
-import androidx.compose.material.icons.rounded.ViewCompact
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -269,9 +270,9 @@ fun LocalCloudApp() {
         }
     }
 
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         topBar = {
-            Column {
             TopAppBar(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -284,14 +285,6 @@ fun LocalCloudApp() {
                     }
                 },
                 actions = {
-                    if (currentTab == 0) {
-                        IconButton(onClick = { gridColumns = if (gridColumns >= 4) 2 else gridColumns + 1 }) {
-                            Icon(
-                                imageVector = if (gridColumns >= 4) Icons.Rounded.ViewCompact else Icons.Rounded.ViewComfy,
-                                contentDescription = "Колонок в сетке: $gridColumns"
-                            )
-                        }
-                    }
                     IconButton(onClick = { currentTab = 2 }) {
                         Icon(
                             when {
@@ -313,23 +306,9 @@ fun LocalCloudApp() {
                     }
                 }
             )
-            TabRow(selectedTabIndex = currentTab) {
-                val labels = listOf("Фото", "Папки", "ПК")
-                val icons = listOf(Icons.Rounded.PhotoLibrary, Icons.Rounded.Collections, Icons.Rounded.Sync)
-                labels.forEachIndexed { index, label ->
-                    Tab(
-                        selected = currentTab == index,
-                        onClick = { currentTab = index },
-                        icon = { Icon(icons[index], contentDescription = null) },
-                        text = { Text(label) }
-                    )
-                }
-            }
-            }
         }
     ) { padding ->
-        Box(Modifier.padding(padding)) {
-            Column(Modifier.fillMaxSize()) {
+            Column(Modifier.padding(padding).fillMaxSize()) {
             if (config.syncInProgress) {
                 LinearProgressIndicator(
                     progress = { if (config.syncTotal > 0) config.syncProgress.toFloat() / config.syncTotal else 0f },
@@ -351,6 +330,7 @@ fun LocalCloudApp() {
                         syncInProgress = config.syncInProgress,
                         syncedPhotoIds = verifiedPhotoIds,
                         columns = gridColumns,
+                        onColumnsChange = { gridColumns = it.coerceIn(2, 6) },
                         onToggleSelect = { id -> selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id },
                         onOpenPhoto = { photo -> viewingIndex = photos.indexOfFirst { it.id == photo.id }.coerceAtLeast(0) },
                         onOpenMemory = { memory -> viewingIndex = photos.indexOfFirst { it.uri == memory.coverUri }.coerceAtLeast(0) }
@@ -378,21 +358,34 @@ fun LocalCloudApp() {
                 }
             }
             }
-            AnimatedVisibility(
-                visible = selectedIds.isNotEmpty(),
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier.align(Alignment.BottomCenter)
-            ) {
+    }
+    // Плавающая пилюля-навигация по центру снизу, как в Google Фото.
+    AnimatedVisibility(
+        visible = selectedIds.isEmpty(),
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .navigationBarsPadding()
+            .padding(bottom = 14.dp)
+    ) {
+        BottomPillNav(currentTab = currentTab, onTabSelected = { currentTab = it })
+    }
+    AnimatedVisibility(
+        visible = selectedIds.isNotEmpty(),
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .navigationBarsPadding()
+            .padding(bottom = 14.dp)
+    ) {
                 val selectedPhotosForDelete = photos.filter { it.id in selectedIds }
                 Surface(
-                    modifier = Modifier
-                        .padding(16.dp)
-                        .navigationBarsPadding(),
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    tonalElevation = 3.dp,
-                    shadowElevation = 6.dp
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    shape = RoundedCornerShape(28.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 8.dp
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -416,8 +409,7 @@ fun LocalCloudApp() {
                         }
                     }
                 }
-            }
-        }
+    }
     }
     val pendingDeleteTargets = pendingDelete
     if (pendingDeleteTargets != null) {
@@ -462,12 +454,12 @@ private fun CollectionsScreen(photos: List<DevicePhoto>, onOpen: (DevicePhoto) -
                 Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(onClick = { selectedFolder = null }) { Text("← Коллекции") }
+                TextButton(onClick = { selectedFolder = null }) { Text("← Альбомы") }
                 Text(selectedFolder.orEmpty(), style = MaterialTheme.typography.titleMedium)
             }
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
-                contentPadding = PaddingValues(2.dp),
+                contentPadding = PaddingValues(start = 2.dp, top = 2.dp, end = 2.dp, bottom = 96.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
@@ -485,7 +477,7 @@ private fun CollectionsScreen(photos: List<DevicePhoto>, onOpen: (DevicePhoto) -
     }
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 96.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -501,6 +493,59 @@ private fun CollectionsScreen(photos: List<DevicePhoto>, onOpen: (DevicePhoto) -
                         Text(name.substringAfterLast('/'), style = MaterialTheme.typography.titleSmall, maxLines = 1)
                         Text("${folderPhotos.size} фото", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                }
+            }
+        }
+    }
+}
+
+// Плавающая пилюля-навигация снизу по центру, как в Google Фото:
+// три вкладки с иконкой и подписью, активная подсвечена скруглённым индикатором.
+@Composable
+private fun BottomPillNav(currentTab: Int, onTabSelected: (Int) -> Unit) {
+    val labels = listOf("Фото", "Альбомы", "Синхронизация")
+    val icons = listOf(Icons.Rounded.PhotoLibrary, Icons.Rounded.Collections, Icons.Rounded.Sync)
+    Surface(
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 4.dp
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            labels.forEachIndexed { index, label ->
+                val selected = currentTab == index
+                val indicatorColor by animateColorAsState(
+                    targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                    label = "pillIndicator"
+                )
+                val contentTint by animateColorAsState(
+                    targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    label = "pillTint"
+                )
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(indicatorColor)
+                        .clickable { onTabSelected(index) }
+                        .padding(horizontal = 18.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        icons[index],
+                        contentDescription = label,
+                        tint = contentTint,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = contentTint,
+                        maxLines = 1
+                    )
                 }
             }
         }
