@@ -72,6 +72,7 @@ fun PhotosTimelineScreen(
     memories: List<MemoryHighlight>,
     selectedIds: Set<Long>,
     syncInProgress: Boolean,
+    currentSyncPhotoId: Long,
     syncedPhotoIds: Set<Long>,
     columns: Int,
     onColumnsChange: (Int) -> Unit,
@@ -231,7 +232,7 @@ fun PhotosTimelineScreen(
                                 tint = Color.White,
                                 modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).size(18.dp)
                             )
-                        } else if (syncInProgress) {
+                        } else if (syncInProgress && photo.id == currentSyncPhotoId) {
                             val transition = rememberInfiniteTransition(label = "photoSyncRotation-${photo.id}")
                             val rotation by transition.animateFloat(
                                 initialValue = 0f,

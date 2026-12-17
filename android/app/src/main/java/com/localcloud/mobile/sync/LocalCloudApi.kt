@@ -130,6 +130,34 @@ class LocalCloudApi {
         }
     }
 
+    /**
+     * Отправляет реальные даты съёмки уже лежащих на ПК фото (SHA-256 → ISO-дата).
+     * Нужно, чтобы старые загрузки (без даты съёмки) встали в тот же порядок,
+     * что и галерея телефона.
+     */
+    suspend fun syncPhotoTimes(
+        baseUrl: String,
+        deviceToken: String,
+        entries: Map<String, String>
+    ): Int = withContext(Dispatchers.IO) {
+        if (entries.isEmpty()) return@withContext 0
+        val clean = baseUrl.trimEnd('/')
+        val items = JSONArray()
+        for ((sha, takenAt) in entries) {
+            items.put(JSONObject().put("sha256", sha).put("takenAt", takenAt))
+        }
+        val body = JSONObject().put("items", items).toString().toRequestBody("application/json".toMediaType())
+        val req = Request.Builder()
+            .url("$clean/api/sync/photo-times")
+            .apply { if (deviceToken.isNotBlank()) header("X-Device-Token", deviceToken) }
+            .post(body)
+            .build()
+        client.newCall(req).execute().use { res ->
+            check(res.isSuccessful) { "PhotoTimes HTTP ${res.code}" }
+            JSONObject(res.body?.string().orEmpty()).optInt("updated", 0)
+        }
+    }
+
     suspend fun fetchRemoteHashes(baseUrl: String): Set<String> =
         fetchSyncManifest(baseUrl).physicallyPresentHashes
 

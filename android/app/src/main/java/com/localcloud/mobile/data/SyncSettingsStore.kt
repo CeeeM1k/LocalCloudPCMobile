@@ -39,6 +39,7 @@ data class WifiSyncConfig(
     ),
     val lastSyncTimestamp: Long = 0L,
     val syncInProgress: Boolean = false,
+    val syncCurrentPhotoId: Long = 0L,
     val syncProgress: Int = 0,
     val syncTotal: Int = 0,
     val darkTheme: Boolean = false,
@@ -106,6 +107,7 @@ class SyncSettingsStore(context: Context) {
                 syncFolders = folders,
                 lastSyncTimestamp = obj.optLong("lastSyncTimestamp", 0L),
                 syncInProgress = obj.optBoolean("syncInProgress", false),
+                syncCurrentPhotoId = obj.optLong("syncCurrentPhotoId", 0L),
                 syncProgress = obj.optInt("syncProgress", 0),
                 syncTotal = obj.optInt("syncTotal", 0),
                 darkTheme = obj.optBoolean("darkTheme", false),
@@ -139,6 +141,7 @@ class SyncSettingsStore(context: Context) {
             put("twoWayDelete", updated.twoWayDelete)
             put("lastSyncTimestamp", updated.lastSyncTimestamp)
             put("syncInProgress", updated.syncInProgress)
+            put("syncCurrentPhotoId", updated.syncCurrentPhotoId)
             put("syncProgress", updated.syncProgress)
             put("syncTotal", updated.syncTotal)
             put("darkTheme", updated.darkTheme)

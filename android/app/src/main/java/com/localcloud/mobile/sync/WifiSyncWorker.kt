@@ -42,7 +42,21 @@ class WifiSyncWorker(
         if (!passesBatteryRules(config.chargingOnly, config.minBatteryPercent)) return Result.retry()
 
         val handshake = api.handshake(config.pcHostUrl)
-        if (handshake.isFailure) return Result.retry()
+        if (handshake.isFailure) {
+            // Раньше сбой связи проглатывался молча — пользователь видел только
+            // пустые облачка. Теперь показываем причину в настройках.
+            settingsStore.update {
+                it.copy(
+                    syncFailureCount = 1,
+                    syncFailureReason = if (config.pcHostUrl.isBlank()) {
+                        "Адрес компьютера не указан: отсканируйте QR-код на компьютере"
+                    } else {
+                        "Компьютер ${config.pcHostUrl} не отвечает. Проверьте, что LocalCloud запущен на ПК и телефон в той же Wi‑Fi сети."
+                    }
+                )
+            }
+            return Result.retry()
+        }
 
         // Без токена устройства sync-эндпоинты закрыты. Если токен пропал (истёк),
         // но код сопряжения сохранён — перепариваемся автоматически.
@@ -155,6 +169,7 @@ class WifiSyncWorker(
         val failedReasons = mutableListOf<String>()
         return try {
             for (photo in selectedPhotos) {
+                settingsStore.update { it.copy(syncCurrentPhotoId = photo.id) }
                 val bytes = resolver.openInputStream(photo.uri)?.use { it.readBytes() }
                 if (bytes == null) {
                     allUploaded = false
@@ -193,11 +208,24 @@ class WifiSyncWorker(
                 completed++
                 settingsStore.update {
                     it.copy(
+                        syncCurrentPhotoId = 0L,
                         syncProgress = completed,
                         syncedPhotoIds = syncedIds.toSet(),
                         syncedPhotoHashes = syncedHashes.toMap()
                     )
                 }
+            }
+            // Чиним порядок на ПК: отправляем реальные даты съёмки для всех
+            // обработанных фото (включая те, что уже были на ПК).
+            runCatching {
+                val byId = selectedPhotos.associateBy { it.id }
+                val times = buildMap {
+                    for ((id, sha) in localHashes) {
+                        val takenAt = byId[id]?.takenAt.orEmpty()
+                        if (takenAt.isNotBlank()) put(sha, takenAt)
+                    }
+                }
+                api.syncPhotoTimes(config.pcHostUrl, deviceToken, times)
             }
             if (!allUploaded) {
                 settingsStore.update {
@@ -254,7 +282,7 @@ class WifiSyncWorker(
             }
             Result.retry()
         } finally {
-            settingsStore.update { it.copy(syncInProgress = false) }
+            settingsStore.update { it.copy(syncInProgress = false, syncCurrentPhotoId = 0L) }
             runCatching { api.reportSyncProgress(config.pcHostUrl, selectedPhotos.size, selectedPhotos.size, deviceToken) }
         }
     }

@@ -22,7 +22,6 @@ import type {
 import { testPcHandshake } from '../lib/api';
 import { formatBytes, formatShortDate, pluralizeItems } from '../lib/format';
 import { QrCodeBlock } from './QrCodeBlock';
-import { WebAccessPanel } from './WebAccessPanel';
 import { AccountSettingsPanel } from './AccountSettingsPanel';
 import { DesktopBehaviorPanel } from './DesktopBehaviorPanel';
 
@@ -140,7 +139,7 @@ export function SyncSettingsPanel({
     }
   };
 
-  const activePairUrl = `${network?.lanUrls[0] || window.location.origin}/?pair=1&userId=${encodeURIComponent(currentUser.id)}&code=${encodeURIComponent(settings.pairingCode || '')}`;
+  const activePairUrl = `${network?.lanUrls.find((url) => url.includes('//192.168.')) || network?.lanUrls[0] || window.location.origin}/?pair=1&userId=${encodeURIComponent(currentUser.id)}&code=${encodeURIComponent(settings.pairingCode || '')}`;
 
   return (
     <div className="space-y-6 max-w-5xl">
@@ -184,7 +183,6 @@ export function SyncSettingsPanel({
         </div>
       </section>
 
-      <WebAccessPanel />
       {/* Оформление: переключатель темы переехал из меню профиля в настройки */}
       <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1">

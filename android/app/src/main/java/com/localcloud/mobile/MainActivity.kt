@@ -168,8 +168,15 @@ fun LocalCloudApp() {
             knownHash == null || knownHash !in physicalPcHashes
         }
         when {
-            !pcConnected -> Toast.makeText(context, "Сначала подключите компьютер", Toast.LENGTH_SHORT).show()
-            config.deviceToken.isBlank() && config.pairingCode.isBlank() -> Toast.makeText(context, "Устройство не сопряжено: отсканируйте QR-код на компьютере", Toast.LENGTH_SHORT).show()
+            !pcConnected -> {
+                currentTab = 2
+                Toast.makeText(context, "Компьютер не отвечает: проверьте подключение в настройках", Toast.LENGTH_LONG).show()
+            }
+            config.deviceToken.isBlank() && config.pairingCode.isBlank() -> {
+                // Ведём пользователя туда, где можно пересканировать QR-код.
+                currentTab = 2
+                Toast.makeText(context, "Устройство не сопряжено: отсканируйте QR-код на компьютере в настройках", Toast.LENGTH_LONG).show()
+            }
             selected.isEmpty() -> Toast.makeText(context, "Синхронизировать нечего: выберите папки с фото в настройках", Toast.LENGTH_SHORT).show()
             needsUpload == 0 -> Toast.makeText(context, "Синхронизировать нечего: все выбранные фото уже сохранены на ПК", Toast.LENGTH_SHORT).show()
             config.syncInProgress -> Toast.makeText(context, "Синхронизация уже выполняется", Toast.LENGTH_SHORT).show()
@@ -376,6 +383,7 @@ fun LocalCloudApp() {
                         memories = memories,
                         selectedIds = selectedIds,
                         syncInProgress = config.syncInProgress,
+                        currentSyncPhotoId = config.syncCurrentPhotoId,
                         syncedPhotoIds = verifiedPhotoIds,
                         columns = gridColumns,
                         onColumnsChange = { gridColumns = it.coerceIn(2, 6) },

@@ -402,12 +402,21 @@ function getNetworkInfo() {
       if (
         iface.family === 'IPv4' &&
         !iface.internal &&
-        isPrivateLanAddress(iface.address)
+        isPrivateLanAddress(iface.address) &&
+        // 172.16/12 — это почти всегда виртуальные адаптеры Hyper-V/WSL/Docker,
+        // по ним телефон физически не достучится. Показываем только реальную
+        // домашнюю сеть, чтобы QR-код и адреса не путали пользователя.
+        !iface.address.startsWith('172.')
       ) {
         lanUrls.push(`http://${iface.address}:${PORT}`);
       }
     }
   }
+  // 192.168.x.x — обычная домашняя сеть: всегда первым адресом (QR берёт его).
+  lanUrls.sort((a, b) => {
+    const score = (url: string) => (url.includes('//192.168.') ? 0 : url.includes('//10.') ? 1 : 2);
+    return score(a) - score(b);
+  });
   const appUrl =
     process.env.APP_URL && process.env.APP_URL !== 'MY_APP_URL' ? process.env.APP_URL : null;
   return {
@@ -1014,16 +1023,22 @@ function recordPeerFromRequest(
       : ua.includes('windows')
         ? 'windows'
         : 'web');
-  const name =
-    explicitName ||
-    (platform === 'android'
+  const uid = opts?.userId || resolveUserId(db, req);
+  const user = db.users.find((u) => u.id === uid);
+  // Один и тот же телефон заходит разными запросами (сопряжение присылает
+  // «Android (модель)», а sync-запросы — без имени). Ключ по адресу и платформе
+  // не даёт устройству задвоиться в списке подключённых.
+  const key = `${platform}:${ip}`;
+  const existing = activePeers.get(key);
+  const fallbackName =
+    platform === 'android'
       ? `Android (${ip})`
       : platform === 'windows'
         ? `ПК Windows (${ip})`
-        : `Устройство (${ip})`);
-  const uid = opts?.userId || resolveUserId(db, req);
-  const user = db.users.find((u) => u.id === uid);
-  const key = `${platform}:${ip}:${name}`;
+        : `Устройство (${ip})`;
+  const name =
+    explicitName ||
+    (existing && !existing.name.includes(`(${ip})`) ? existing.name : fallbackName);
   activePeers.set(key, {
     id: key,
     name,
@@ -1043,10 +1058,12 @@ function getDiscoveredDevicesList(db: VaultDatabase): DiscoveredDevice[] {
   const list: DiscoveredDevice[] = [];
   const activeUser = db.users.find((u) => u.id === db.activeUserId) || db.users[0];
 
+  const hostIp =
+    net.lanUrls[0]?.replace(/^https?:\/\//, '').replace(/:\d+$/, '') || '127.0.0.1';
   list.push({
     id: `host:${os.hostname()}`,
     name: `${os.hostname()} (Этот ПК)`,
-    ip: net.lanUrls[0]?.replace(/^https?:\/\//, '').replace(/:\d+$/, '') || '127.0.0.1',
+    ip: hostIp,
     url: net.lanUrls[0] || `http://127.0.0.1:${PORT}`,
     platform: 'localcloud',
     userId: activeUser?.id || null,
@@ -1055,12 +1072,29 @@ function getDiscoveredDevicesList(db: VaultDatabase): DiscoveredDevice[] {
     online: true,
   });
 
-  for (const peer of activePeers.values()) {
-    if (!isPrivateLanAddress(peer.ip)) continue;
+  // Один телефон может быть замечен и приложением, и браузером: показываем
+  // его один раз (приоритет у Android-приложения). Виртуальные 172.x скрываем.
+  // Сам ПК не дублируем: запросы самого приложения с 127.0.0.1/адреса ПК
+  // без собственного имени устройства в список не попадают.
+  const seenIps = new Set<string>();
+  const peers = Array.from(activePeers.values())
+    .filter((peer) => isPrivateLanAddress(peer.ip) && !peer.ip.startsWith('172.'))
+    .sort((a, b) => (a.platform === 'android' ? 0 : 1) - (b.platform === 'android' ? 0 : 1));
+  for (const peer of peers) {
     const ageMs = now - new Date(peer.lastSeenAt).getTime();
-    if (ageMs < 1000 * 60 * 30) {
-      list.push({ ...peer, online: ageMs < 1000 * 60 * 5 });
-    }
+    if (ageMs >= 1000 * 60 * 30) continue;
+    const defaultName =
+      peer.platform === 'android'
+        ? `Android (${peer.ip})`
+        : peer.platform === 'windows'
+          ? `ПК Windows (${peer.ip})`
+          : `Устройство (${peer.ip})`;
+    const isSelf =
+      (peer.ip === hostIp || peer.ip === '127.0.0.1') && peer.name === defaultName;
+    if (isSelf) continue;
+    if (seenIps.has(peer.ip)) continue;
+    seenIps.add(peer.ip);
+    list.push({ ...peer, online: ageMs < 1000 * 60 * 5 });
   }
   return list;
 }
@@ -1076,7 +1110,8 @@ async function scanLocalNetworkDevices(db: VaultDatabase): Promise<DiscoveredDev
       if (
         iface.family === 'IPv4' &&
         !iface.internal &&
-        isPrivateLanAddress(iface.address)
+        isPrivateLanAddress(iface.address) &&
+        !iface.address.startsWith('172.')
       ) {
         ownIps.add(iface.address);
         const parts = iface.address.split('.');
@@ -1791,6 +1826,40 @@ async function startServer() {
     });
   });
 
+  app.post('/api/sync/photo-times', express.json({ limit: '2mb' }), (req: Request, res: Response) => {
+    // Телефон присылает реальные даты съёмки (SHA-256 → takenAt) для уже
+    // лежащих на ПК фото: старые загрузки писались временем загрузки, из-за
+    // чего порядок на ПК не совпадал с галереей телефона.
+    const db = readDb();
+    const ownerId = requireSyncAuth(req, res, db);
+    if (!ownerId) return;
+    recordPeerFromRequest(req, db, { userId: ownerId });
+    const items = Array.isArray(req.body?.items) ? req.body.items : [];
+    const bySha = new Map(
+      db.files
+        .filter((f) => f.ownerId === ownerId && !f.trashed)
+        .map((f) => [f.sha256, f] as const),
+    );
+    let updated = 0;
+    for (const item of items.slice(0, 5000)) {
+      const sha = typeof item?.sha256 === 'string' ? item.sha256 : '';
+      const date = typeof item?.takenAt === 'string' ? new Date(item.takenAt) : null;
+      if (!sha || !date || Number.isNaN(date.getTime())) continue;
+      const file = bySha.get(sha);
+      if (!file) continue;
+      const iso = date.toISOString();
+      if (file.takenAt !== iso) {
+        file.takenAt = iso;
+        updated += 1;
+      }
+    }
+    if (updated > 0) {
+      db.syncSettings.lastSyncAt = new Date().toISOString();
+      writeDb(db);
+    }
+    res.json({ updated });
+  });
+
   app.post('/api/sync/progress', express.json(), (req: Request, res: Response) => {
     const db = readDb();
     const ownerId = requireSyncAuth(req, res, db);
@@ -2200,6 +2269,15 @@ async function startServer() {
           if (!mirrored) {
             res.status(500).json({ error: 'Не удалось сохранить файл в папку синхронизации на ПК.' });
             return;
+          }
+          // Дубликат уже есть в библиотеке — обновляем дату съёмки, если телефон
+          // прислал её (порядок фото на ПК должен совпадать с телефоном).
+          if (takenAtDate && !Number.isNaN(takenAtDate.getTime())) {
+            const iso = takenAtDate.toISOString();
+            if (duplicate.takenAt !== iso) {
+              duplicate.takenAt = iso;
+              writeDb(db);
+            }
           }
           res.status(200).json({ file: toPublicFile(duplicate), deduplicated: true });
           return;

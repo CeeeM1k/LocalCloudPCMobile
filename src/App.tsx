@@ -949,8 +949,10 @@ export default function App() {
 
       {/* Основная область: левая боковая панель + галерея */}
       <div className="flex-1 flex max-w-[1600px] w-full mx-auto">
-        <aside className="hidden md:flex w-64 shrink-0 flex-col justify-between border-r border-slate-200/80 dark:border-slate-800 bg-white/60 dark:bg-slate-900/40 p-4">
-          <div className="space-y-6">
+        {/* Панель закреплена под шапкой и не уезжает при прокрутке фотографий:
+            прокручивается только список разделов, статус телефонов всегда виден. */}
+        <aside className="hidden md:flex w-64 shrink-0 flex-col justify-between gap-3 border-r border-slate-200/80 dark:border-slate-800 bg-white/60 dark:bg-slate-900/40 p-4 sticky top-16 self-start h-[calc(100vh-4rem)] overflow-hidden">
+          <div className="space-y-6 flex-1 min-h-0 overflow-y-auto pr-1 -mr-1">
             <nav className="space-y-1">
               <button
                 type="button"
@@ -1072,7 +1074,7 @@ export default function App() {
           </div>
 
           {/* Карточка текущей папки синхронизации пользователя */}
-          <div className="rounded-2xl bg-slate-100/80 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3.5 space-y-2.5">
+          <div className="shrink-0 rounded-2xl bg-slate-100/80 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3.5 space-y-2.5">
             {/* Статус подключённых телефонов (видны в сети ≤ 5 минут) */}
             <PhoneStatusBlock devices={snapshot?.discoveredDevices || []} />
             <div className="flex items-center justify-between gap-2">

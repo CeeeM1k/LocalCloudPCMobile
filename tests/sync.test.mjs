@@ -86,6 +86,8 @@ test('LocalCloud Multi-User Sync, Folder Switching & Network Discovery', async (
         'X-Mime-Type': 'image/jpeg',
         'X-Device-Folder': 'DCIM/Camera',
         'X-Sync-Origin': 'mobile',
+        // Дата съёмки с телефона: ПК должен хранить её, а не время загрузки.
+        'X-File-Taken-At': '2021-05-01T10:00:00Z',
       },
       body: sampleBytes,
     });
@@ -95,6 +97,7 @@ test('LocalCloud Multi-User Sync, Folder Switching & Network Discovery', async (
     assert.equal(body.file.ownerId, user2Id);
     assert.equal(body.file.sha256, expectedSha);
     assert.equal(body.file.syncState, 'synced');
+    assert.equal(body.file.takenAt, '2021-05-01T10:00:00.000Z');
     uploadedFileId = body.file.id;
 
     // Identical bytes trigger SHA-256 deduplication within User 2
@@ -106,6 +109,7 @@ test('LocalCloud Multi-User Sync, Folder Switching & Network Discovery', async (
         'X-Mime-Type': 'image/jpeg',
         'X-Device-Folder': 'DCIM/Camera',
         'X-Sync-Origin': 'mobile',
+        'X-File-Taken-At': '2022-06-02T12:00:00Z',
       },
       body: sampleBytes,
     });
@@ -113,6 +117,24 @@ test('LocalCloud Multi-User Sync, Folder Switching & Network Discovery', async (
     const dupBody = await dupRes.json();
     assert.equal(dupBody.deduplicated, true);
     assert.equal(dupBody.file.id, uploadedFileId);
+    // Дубликат обновляет дату съёмки, чтобы порядок на ПК совпал с телефоном.
+    assert.equal(dupBody.file.takenAt, '2022-06-02T12:00:00.000Z');
+
+    // Пакетное исправление дат съёмки для уже загруженных фото.
+    const timesRes = await fetch(`${BASE_URL}/api/sync/photo-times`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-User-Id': user2Id },
+      body: JSON.stringify({
+        items: [{ sha256: expectedSha, takenAt: '2023-07-03T08:00:00Z' }],
+      }),
+    });
+    assert.equal(timesRes.status, 200);
+    assert.equal((await timesRes.json()).updated >= 1, true);
+    const timedManifest = await (await fetch(`${BASE_URL}/api/sync/manifest?userId=${user2Id}`)).json();
+    assert.equal(
+      timedManifest.files.find((f) => f.id === uploadedFileId).takenAt,
+      '2023-07-03T08:00:00.000Z',
+    );
 
     // Same filename in another phone folder must not overwrite the first physical copy.
     const secondBytes = Buffer.from(`second-folder-probe-${Date.now()}-${Math.random()}`, 'utf8');

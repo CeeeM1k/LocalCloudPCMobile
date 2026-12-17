@@ -202,7 +202,7 @@ fun SyncSettingsScreen(
                 }
             }
         }
-        if (connected && config.syncFailureReason.isNotBlank()) {
+        if (config.syncFailureReason.isNotBlank()) {
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
@@ -216,6 +216,10 @@ fun SyncSettingsScreen(
                         Column(Modifier.weight(1f)) {
                             Text("Синхронизация не удалась", style = MaterialTheme.typography.titleSmall)
                             Text(config.syncFailureReason, style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "Что сделать: нажмите «Синхронизировать сейчас» ниже. Если не поможет — отсканируйте свежий QR-код с экрана ПК (Настройки → Синхронизация → Подключить телефон).",
+                                style = MaterialTheme.typography.bodySmall
+                            )
                         }
                     }
                 }
@@ -260,10 +264,10 @@ fun SyncSettingsScreen(
                             Icon(Icons.Rounded.QrCodeScanner, contentDescription = "Сканировать QR-код")
                         }
                     }
-                    Button(onClick = onSyncNow, enabled = connected, modifier = Modifier.fillMaxWidth()) {
+                    Button(onClick = onSyncNow, enabled = !config.syncInProgress, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Rounded.Sync, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Синхронизировать сейчас")
+                        Text(if (config.syncInProgress) "Синхронизация идёт…" else "Синхронизировать сейчас")
                     }
                     if (config.syncFailureCount > 0) {
                         Text(
@@ -271,7 +275,7 @@ fun SyncSettingsScreen(
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall
                         )
-                        OutlinedButton(onClick = onSyncNow, enabled = connected, modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = onSyncNow, enabled = !config.syncInProgress, modifier = Modifier.fillMaxWidth()) {
                             Text("Повторить принудительно")
                         }
                     }
@@ -288,7 +292,7 @@ fun SyncSettingsScreen(
                             style = MaterialTheme.typography.bodySmall
                         )
                         missingFileNames.take(5).forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
-                        Button(onClick = onSyncNow, modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = onSyncNow, enabled = !config.syncInProgress, modifier = Modifier.fillMaxWidth()) {
                             Text("Загрузить отсутствующие заново")
                         }
                     }
