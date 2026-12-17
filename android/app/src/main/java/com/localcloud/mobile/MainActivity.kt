@@ -201,26 +201,22 @@ fun LocalCloudApp() {
             physicalPcHashes = emptySet()
             return@LaunchedEffect
         }
-        val manifest = runCatching { api.fetchSyncManifest(config.pcHostUrl, config.deviceToken) }
-            .recoverWith { error ->
-                // 401 — токен устройства больше не действителен (например, код
-                // сопряжения на ПК был перевыпущен). Тихо перепрягаемся по
-                // сохранённому коду и повторяем запрос один раз.
-                if (error.message?.contains("401") == true && config.pairingCode.isNotBlank()) {
-                    val freshToken = runCatching {
-                        api.pair(config.pcHostUrl, config.pairingCode, config.pairedUserId.ifBlank { null })
-                    }.getOrNull()
-                    if (!freshToken.isNullOrBlank()) {
-                        settingsStore.update { it.copy(deviceToken = freshToken) }
-                        runCatching { api.fetchSyncManifest(config.pcHostUrl, freshToken) }
-                    } else {
-                        Result.failure(error)
-                    }
-                } else {
-                    Result.failure(error)
-                }
+        val manifestResult = runCatching { api.fetchSyncManifest(config.pcHostUrl, config.deviceToken) }
+        var manifest = manifestResult.getOrNull()
+        if (manifest == null && config.pairingCode.isNotBlank()
+            && manifestResult.exceptionOrNull()?.message?.contains("401") == true
+        ) {
+            // 401 — токен устройства больше не действителен (например, код
+            // сопряжения на ПК был перевыпущен). Тихо перепрягаемся по
+            // сохранённому коду и повторяем запрос один раз.
+            val freshToken = runCatching {
+                api.pair(config.pcHostUrl, config.pairingCode, config.pairedUserId.ifBlank { null })
+            }.getOrNull()
+            if (!freshToken.isNullOrBlank()) {
+                settingsStore.update { it.copy(deviceToken = freshToken) }
+                manifest = runCatching { api.fetchSyncManifest(config.pcHostUrl, freshToken) }.getOrNull()
             }
-            .getOrNull()
+        }
         if (manifest != null) {
             pcMissingFiles = manifest.missingFileCount
             physicalPcHashes = manifest.physicallyPresentHashes
