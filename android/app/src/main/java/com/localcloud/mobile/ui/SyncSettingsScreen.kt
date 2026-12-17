@@ -4,9 +4,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.*
@@ -21,6 +23,7 @@ import com.localcloud.mobile.data.SyncSettingsStore
 import com.localcloud.mobile.data.SyncFolderRule
 import com.localcloud.mobile.data.UploadQuality
 import com.localcloud.mobile.sync.DiscoveredPcHost
+import com.localcloud.mobile.sync.HandshakeResponse
 import com.localcloud.mobile.sync.LocalCloudApi
 import kotlinx.coroutines.launch
 
@@ -40,6 +43,7 @@ fun SyncSettingsScreen(
     var hostInput by remember(config.pcHostUrl) { mutableStateOf(config.pcHostUrl) }
     var connected by remember { mutableStateOf(false) }
     var connectionMessage by remember { mutableStateOf<String?>(null) }
+    var handshakeInfo by remember { mutableStateOf<HandshakeResponse?>(null) }
     var testing by remember { mutableStateOf(false) }
     var physicalFileCount by remember { mutableIntStateOf(0) }
     var trackedFileCount by remember { mutableIntStateOf(0) }
@@ -70,6 +74,7 @@ fun SyncSettingsScreen(
         scope.launch {
             val result = api.handshake(normalized)
             connected = result.isSuccess
+            handshakeInfo = result.getOrNull()
             onConnectionChanged(connected)
             connectionMessage = result.fold(
                 onSuccess = { "Подключено к компьютеру «${it.pcDeviceName}»" },
@@ -97,6 +102,9 @@ fun SyncSettingsScreen(
                         it.copy(
                             pcHostUrl = normalized,
                             deviceToken = token,
+                            // Сохраняем код: без него worker не сможет автоматически
+                            // перепрячься при 401 (токен подписан этим кодом).
+                            pairingCode = code,
                             pairedUserId = userId ?: it.pairedUserId
                         )
                     }
@@ -120,10 +128,12 @@ fun SyncSettingsScreen(
         if (config.pcHostUrl.isNotBlank()) {
             val result = api.handshake(config.pcHostUrl)
             connected = result.isSuccess
+            handshakeInfo = result.getOrNull()
             onConnectionChanged(connected)
             connectionMessage = if (connected) "Компьютер доступен" else "Компьютер не найден в сети"
         } else {
             connected = false
+            handshakeInfo = null
             onConnectionChanged(false)
         }
     }
@@ -169,16 +179,52 @@ fun SyncSettingsScreen(
             }
         }
         item {
+            val profileName = handshakeInfo?.activeUserName?.takeIf { it.isNotBlank() }
+            val profileFolder = handshakeInfo?.syncFolderPath?.takeIf { it.isNotBlank() }
+            if (connected && (profileName != null || profileFolder != null)) {
+                Card {
+                    Row(
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.AccountCircle, contentDescription = null)
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                profileName ?: "Профиль на компьютере",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            if (profileFolder != null) {
+                                Text("Фото сохраняются в папку: $profileFolder", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (connected && config.syncFailureReason.isNotBlank()) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Warning, contentDescription = null)
+                        Column(Modifier.weight(1f)) {
+                            Text("Синхронизация не удалась", style = MaterialTheme.typography.titleSmall)
+                            Text(config.syncFailureReason, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        }
+        item {
             Card {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Подключение к компьютеру", style = MaterialTheme.typography.titleMedium)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Тёмная тема", modifier = Modifier.weight(1f))
-                        Switch(
-                            checked = config.darkTheme,
-                            onCheckedChange = { enabled -> settingsStore.update { it.copy(darkTheme = enabled) } }
-                        )
-                    }
                     Text("Телефон и компьютер должны быть в одной Wi‑Fi сети.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedTextField(
                         value = hostInput, onValueChange = { hostInput = it },

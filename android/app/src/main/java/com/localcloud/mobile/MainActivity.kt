@@ -36,7 +36,9 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.*
@@ -167,6 +169,7 @@ fun LocalCloudApp() {
         }
         when {
             !pcConnected -> Toast.makeText(context, "Сначала подключите компьютер", Toast.LENGTH_SHORT).show()
+            config.deviceToken.isBlank() && config.pairingCode.isBlank() -> Toast.makeText(context, "Устройство не сопряжено: отсканируйте QR-код на компьютере", Toast.LENGTH_SHORT).show()
             selected.isEmpty() -> Toast.makeText(context, "Синхронизировать нечего: выберите папки с фото в настройках", Toast.LENGTH_SHORT).show()
             needsUpload == 0 -> Toast.makeText(context, "Синхронизировать нечего: все выбранные фото уже сохранены на ПК", Toast.LENGTH_SHORT).show()
             config.syncInProgress -> Toast.makeText(context, "Синхронизация уже выполняется", Toast.LENGTH_SHORT).show()
@@ -193,19 +196,61 @@ fun LocalCloudApp() {
             api.handshake(config.pcHostUrl).isSuccess
     }
     LaunchedEffect(config.pcHostUrl, config.deviceToken, config.lastSyncTimestamp, pcConnected, currentTab) {
-        if (pcConnected) {
-            runCatching { api.fetchSyncManifest(config.pcHostUrl, config.deviceToken) }
-                .onSuccess {
-                    pcMissingFiles = it.missingFileCount
-                    physicalPcHashes = it.physicallyPresentHashes
-                }
-                .onFailure {
-                    pcMissingFiles = Int.MAX_VALUE
-                    physicalPcHashes = emptySet()
-                }
-        } else {
+        if (!pcConnected) {
             pcMissingFiles = Int.MAX_VALUE
             physicalPcHashes = emptySet()
+            return@LaunchedEffect
+        }
+        val manifest = runCatching { api.fetchSyncManifest(config.pcHostUrl, config.deviceToken) }
+            .recoverWith { error ->
+                // 401 — токен устройства больше не действителен (например, код
+                // сопряжения на ПК был перевыпущен). Тихо перепрягаемся по
+                // сохранённому коду и повторяем запрос один раз.
+                if (error.message?.contains("401") == true && config.pairingCode.isNotBlank()) {
+                    val freshToken = runCatching {
+                        api.pair(config.pcHostUrl, config.pairingCode, config.pairedUserId.ifBlank { null })
+                    }.getOrNull()
+                    if (!freshToken.isNullOrBlank()) {
+                        settingsStore.update { it.copy(deviceToken = freshToken) }
+                        runCatching { api.fetchSyncManifest(config.pcHostUrl, freshToken) }
+                    } else {
+                        Result.failure(error)
+                    }
+                } else {
+                    Result.failure(error)
+                }
+            }
+            .getOrNull()
+        if (manifest != null) {
+            pcMissingFiles = manifest.missingFileCount
+            physicalPcHashes = manifest.physicallyPresentHashes
+        }
+        // При сетевой ошибке сохраняем последнее известное состояние: бейджи
+        // синхронизации не должны массово превращаться в «не синхронизировано».
+    }
+    // Новые папки на телефоне автоматически добавляются в список синхронизации
+    // (включены), чтобы синхронизировались ВСЕ папки с фото, а не только четыре
+    // стандартных. Пользователь может отключить лишние в настройках.
+    LaunchedEffect(photos) {
+        if (photos.isEmpty()) return@LaunchedEffect
+        val known = config.syncFolders.map { it.path.trim('/').lowercase(Locale.US) }.toSet()
+        val freshFolders = photos
+            .map { it.folder.trim('/') }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .filterNot { it.lowercase(Locale.US) in known }
+        if (freshFolders.isNotEmpty()) {
+            settingsStore.update { current ->
+                current.copy(
+                    syncFolders = current.syncFolders + freshFolders.map { path ->
+                        SyncFolderRule(
+                            path = path,
+                            label = path.substringAfterLast('/').ifBlank { "Другие" },
+                            enabled = true
+                        )
+                    }
+                )
+            }
         }
     }
     // Сторис строит сервер тем же алгоритмом, что и веб-версия на ПК.
@@ -285,6 +330,12 @@ fun LocalCloudApp() {
                     }
                 },
                 actions = {
+                    IconButton(onClick = { settingsStore.update { it.copy(darkTheme = !it.darkTheme) } }) {
+                        Icon(
+                            if (config.darkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                            contentDescription = if (config.darkTheme) "Включить светлую тему" else "Включить тёмную тему"
+                        )
+                    }
                     IconButton(onClick = { currentTab = 2 }) {
                         Icon(
                             when {
@@ -342,13 +393,15 @@ fun LocalCloudApp() {
                     else -> SyncSettingsScreen(
                         settingsStore = settingsStore,
                         discoveredHosts = discoveredHosts,
-                        deviceFolders = remember(photos) {
+                        deviceFolders = remember(photos, config.syncFolders) {
                             photos.map { photo ->
                                 val path = photo.folder.trim('/')
                                 SyncFolderRule(
                                     path = path,
                                     label = path.substringAfterLast('/').ifBlank { "Другие" },
-                                    enabled = true
+                                    enabled = config.syncFolders.any { rule ->
+                                        rule.path.trim('/').equals(path, ignoreCase = true) && rule.enabled
+                                    }
                                 )
                             }.distinctBy { it.path }
                         },

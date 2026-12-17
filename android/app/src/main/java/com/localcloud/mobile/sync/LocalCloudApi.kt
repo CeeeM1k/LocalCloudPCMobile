@@ -15,7 +15,10 @@ import java.util.concurrent.TimeUnit
 data class HandshakeResponse(
     val service: String,
     val pcDeviceName: String,
-    val protocol: String
+    val protocol: String,
+    val activeUserId: String = "",
+    val activeUserName: String = "",
+    val syncFolderPath: String = ""
 )
 
 data class SyncManifest(
@@ -59,7 +62,10 @@ class LocalCloudApi {
                 HandshakeResponse(
                     service = obj.optString("service", "localcloud"),
                     pcDeviceName = obj.optString("pcDeviceName", "PC Host"),
-                    protocol = obj.optString("protocol", "wifi-sync-v2")
+                    protocol = obj.optString("protocol", "wifi-sync-v2"),
+                    activeUserId = obj.optString("activeUserId"),
+                    activeUserName = obj.optString("activeUserName"),
+                    syncFolderPath = obj.optString("syncFolderPath")
                 )
             }
         }
@@ -142,7 +148,8 @@ class LocalCloudApi {
         mimeType: String,
         deviceFolder: String,
         bytes: ByteArray,
-        deviceToken: String = ""
+        deviceToken: String = "",
+        takenAt: String = ""
     ): Boolean = withContext(Dispatchers.IO) {
         val clean = baseUrl.trimEnd('/')
         val encodedName = URLEncoder.encode(fileName, "UTF-8")
@@ -152,7 +159,11 @@ class LocalCloudApi {
             .header("X-File-Name", encodedName)
             .header("X-Mime-Type", mimeType)
             .header("X-Device-Folder", deviceFolder)
-            .apply { if (deviceToken.isNotBlank()) header("X-Device-Token", deviceToken) }
+            .apply {
+                if (deviceToken.isNotBlank()) header("X-Device-Token", deviceToken)
+                // Реальная дата съёмки: ПК показывает фото в том же порядке, что и галерея.
+                if (takenAt.isNotBlank()) header("X-File-Taken-At", takenAt)
+            }
             .post(body)
             .build()
 

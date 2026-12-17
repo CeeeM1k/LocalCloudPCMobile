@@ -4,9 +4,11 @@ import {
   FolderOpen,
   FolderSync,
   Laptop,
+  Moon,
   Radar,
   RefreshCw,
   Smartphone,
+  Sun,
   Wifi,
 } from 'lucide-react';
 import type {
@@ -45,6 +47,8 @@ interface SyncSettingsPanelProps {
   onUpdateSettings: (patch: Partial<WifiSyncSettings>) => Promise<void>;
   onSyncNow: () => Promise<void>;
   onRunSyncTest: () => Promise<void>;
+  darkMode: boolean;
+  onToggleTheme: () => void;
 }
 
 export function SyncSettingsPanel({
@@ -65,6 +69,8 @@ export function SyncSettingsPanel({
   onUpdateSettings,
   onSyncNow,
   onRunSyncTest,
+  darkMode,
+  onToggleTheme,
 }: SyncSettingsPanelProps) {
   const [folderDraft, setFolderDraft] = useState(currentUser.syncFolderPath);
   const [savingFolder, setSavingFolder] = useState(false);
@@ -179,6 +185,30 @@ export function SyncSettingsPanel({
       </section>
 
       <WebAccessPanel />
+      {/* Оформление: переключатель темы переехал из меню профиля в настройки */}
+      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2.5">
+            {darkMode ? (
+              <Moon className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+            ) : (
+              <Sun className="w-5 h-5 text-amber-500" />
+            )}
+            <h3 className="text-base font-semibold font-display">Оформление</h3>
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {darkMode ? 'Сейчас включена тёмная тема.' : 'Сейчас включена светлая тема.'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onToggleTheme}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium min-h-[44px] whitespace-nowrap"
+        >
+          {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          <span>{darkMode ? 'Светлая тема' : 'Тёмная тема'}</span>
+        </button>
+      </section>
       <AccountSettingsPanel
         users={users}
         activeUserId={currentUser.id}

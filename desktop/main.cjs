@@ -88,20 +88,28 @@ function startLocalServer() {
     LOCALCLOUD_DATA_DIR: getVaultDataDir(),
   };
 
+  // Сервер запускается полностью тихо: без консольных окон и без перехвата
+  // вывода (в автозапуске при включении ПК окно не должно мелькать).
   if (fs.existsSync(bundledServer)) {
     serverProc = spawn(process.execPath, [bundledServer], {
       cwd: appRoot,
       env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
-      stdio: 'inherit',
+      stdio: 'ignore',
+      windowsHide: true,
+      detached: false,
     });
   } else {
     const cmd = process.platform === 'win32' ? 'npx.cmd' : 'npx';
     serverProc = spawn(cmd, ['tsx', path.join(appRoot, 'server.ts')], {
       cwd: appRoot,
       env,
-      stdio: 'inherit',
+      stdio: 'ignore',
+      windowsHide: true,
+      detached: false,
     });
   }
+
+  serverProc.on('error', (error) => logDesktopCrash('server-spawn', error));
 
   bonjour = new Bonjour();
   bonjour.publish({
@@ -238,7 +246,16 @@ app.whenReady().then(async () => {
   }
 
   const contextMenu = Menu.buildFromTemplate([
-    { label: 'Открыть LocalCloud', click: () => mainWindow?.show() },
+    {
+      label: 'Открыть LocalCloud',
+      click: () => {
+        if (!mainWindow) createWindow({ show: false });
+        if (!mainWindow) return;
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+      },
+    },
     { label: 'Открыть папку хранилища', click: () => shell.openPath(getVaultDataDir()) },
     { type: 'separator' },
     {

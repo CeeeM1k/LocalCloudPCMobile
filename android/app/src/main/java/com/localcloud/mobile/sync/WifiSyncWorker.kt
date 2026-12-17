@@ -21,6 +21,10 @@ import androidx.work.WorkerParameters
 import com.localcloud.mobile.data.ConflictPolicy
 import com.localcloud.mobile.data.SyncSettingsStore
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 class WifiSyncWorker(
@@ -60,12 +64,16 @@ class WifiSyncWorker(
         val enabledFolderPaths = config.syncFolders.filter { it.enabled }.map { it.path }
         if (enabledFolderPaths.isEmpty()) return Result.success()
 
+        val takenAtFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
         val resolver = applicationContext.contentResolver
         val projection = arrayOf(
             MediaStore.Images.Media._ID,
             MediaStore.Images.Media.DISPLAY_NAME,
             MediaStore.Images.Media.MIME_TYPE,
-            MediaStore.Images.Media.RELATIVE_PATH
+            MediaStore.Images.Media.RELATIVE_PATH,
+            MediaStore.Images.Media.DATE_TAKEN
         )
 
         val selectedPhotos = mutableListOf<SyncPhoto>()
@@ -80,6 +88,7 @@ class WifiSyncWorker(
             val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
             val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
             val pathCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.RELATIVE_PATH)
+            val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN)
 
             while (cursor.moveToNext()) {
                 val relPath = cursor.getString(pathCol).orEmpty().trim('/')
@@ -88,17 +97,49 @@ class WifiSyncWorker(
                             relPath.startsWith("${folder.trim('/')}/", ignoreCase = true)
                     }) continue
                 val id = cursor.getLong(idCol)
+                val taken = cursor.getLong(dateCol)
                 selectedPhotos += SyncPhoto(
                     id = id,
                     uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id),
                     name = cursor.getString(nameCol) ?: "IMG_$id.jpg",
                     mime = cursor.getString(mimeCol) ?: "image/jpeg",
-                    folder = relPath.ifBlank { "DCIM/Camera" }
+                    folder = relPath.ifBlank { "DCIM/Camera" },
+                    takenAt = if (taken > 0) takenAtFormat.format(Date(taken)) else ""
                 )
             }
         }
 
-        val manifest = runCatching { api.fetchSyncManifest(config.pcHostUrl, deviceToken) }.getOrElse { return Result.retry() }
+        // Список файлов с ПК: при 401 (токен больше не действителен) автоматически
+        // перепрягаемся по сохранённому коду и повторяем запрос один раз.
+        val manifestResult = runCatching { api.fetchSyncManifest(config.pcHostUrl, deviceToken) }
+        var manifest = manifestResult.getOrNull()
+        if (manifest == null) {
+            val error = manifestResult.exceptionOrNull()
+            val canRepair = error?.message?.contains("401") == true && config.pairingCode.isNotBlank()
+            if (canRepair) {
+                val freshToken = api
+                    .pair(config.pcHostUrl, config.pairingCode, config.pairedUserId.ifBlank { null })
+                    .getOrNull()
+                if (!freshToken.isNullOrBlank()) {
+                    deviceToken = freshToken
+                    settingsStore.update { it.copy(deviceToken = freshToken) }
+                    manifest = runCatching { api.fetchSyncManifest(config.pcHostUrl, freshToken) }.getOrNull()
+                }
+            }
+            if (manifest == null) {
+                settingsStore.update {
+                    it.copy(
+                        syncFailureCount = 1,
+                        syncFailureReason = if (config.pairingCode.isBlank()) {
+                            "Устройство не сопряжено: отсканируйте QR-код на компьютере заново"
+                        } else {
+                            "Не удалось получить список файлов с ПК. Проверьте, что компьютер и телефон в одной сети."
+                        }
+                    )
+                }
+                return Result.retry()
+            }
+        }
         val remoteHashes = manifest.physicallyPresentHashes.toMutableSet()
         val syncedIds = config.syncedPhotoIds.toMutableSet()
         val syncedHashes = config.syncedPhotoHashes.toMutableMap()
@@ -127,7 +168,15 @@ class WifiSyncWorker(
                         syncedHashes[photo.id] = sha
                     } else {
                         val uploaded = runCatching {
-                            api.uploadMediaBytes(config.pcHostUrl, photo.name, photo.mime, photo.folder, bytes, deviceToken)
+                            api.uploadMediaBytes(
+                                config.pcHostUrl,
+                                photo.name,
+                                photo.mime,
+                                photo.folder,
+                                bytes,
+                                deviceToken,
+                                photo.takenAt
+                            )
                         }.getOrDefault(false)
                         if (uploaded) {
                             remoteHashes += sha
@@ -160,7 +209,16 @@ class WifiSyncWorker(
                 runCatching { api.reportSyncProgress(config.pcHostUrl, completed, selectedPhotos.size, deviceToken) }
                 return Result.retry()
             }
-            val verifiedManifest = runCatching { api.fetchSyncManifest(config.pcHostUrl, deviceToken) }.getOrElse { return Result.retry() }
+            val verifiedResult = runCatching { api.fetchSyncManifest(config.pcHostUrl, deviceToken) }
+            val verifiedManifest = verifiedResult.getOrNull() ?: run {
+                settingsStore.update {
+                    it.copy(
+                        syncFailureCount = 1,
+                        syncFailureReason = "Файлы переданы, но ПК не ответил на итоговую проверку. Повторите синхронизацию."
+                    )
+                }
+                return Result.retry()
+            }
             val stillMissing = selectedPhotos.any { photo ->
                 val sha = localHashes[photo.id] ?: return@any true
                 sha !in verifiedManifest.physicallyPresentHashes
@@ -187,7 +245,13 @@ class WifiSyncWorker(
             }
             runCatching { api.reportSyncProgress(config.pcHostUrl, selectedPhotos.size, selectedPhotos.size, deviceToken) }
             Result.success()
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            settingsStore.update {
+                it.copy(
+                    syncFailureCount = 1,
+                    syncFailureReason = "Сбой синхронизации: ${error.message ?: error.javaClass.simpleName}"
+                )
+            }
             Result.retry()
         } finally {
             settingsStore.update { it.copy(syncInProgress = false) }
@@ -223,7 +287,8 @@ class WifiSyncWorker(
         val uri: Uri,
         val name: String,
         val mime: String,
-        val folder: String
+        val folder: String,
+        val takenAt: String
     )
 
     companion object {

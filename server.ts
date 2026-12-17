@@ -2165,6 +2165,10 @@ async function startServer() {
       const folderHeader = req.header('X-Folder-Id');
       const folderId = folderHeader && folderHeader !== 'null' && folderHeader !== '' ? folderHeader : null;
       const deviceFolder = req.header('X-Device-Folder') || 'DCIM/Camera';
+      // Phones send the real capture time (MediaStore DATE_TAKEN) so the PC
+      // timeline shows photos in exactly the same order as the phone gallery.
+      const takenAtHeader = req.header('X-File-Taken-At') || '';
+      const takenAtDate = takenAtHeader ? new Date(takenAtHeader) : null;
       const albumHeader = req.header('X-Album-Id');
       const syncOrigin = req.header('X-Sync-Origin') === 'pc' ? 'pc_to_mobile' : 'mobile_to_pc';
       const mimeType = (req.header('X-Mime-Type') || 'application/octet-stream').slice(0, 120);
@@ -2214,6 +2218,10 @@ async function startServer() {
       fs.writeFileSync(filePath, buffer);
 
       const now = new Date().toISOString();
+      const takenAt =
+        takenAtDate && !Number.isNaN(takenAtDate.getTime())
+          ? takenAtDate.toISOString()
+          : now;
       const syncState: SyncState = db.syncSettings.enabled ? 'synced' : 'pending';
       const albumIds =
         albumHeader && db.albums.some((a) => a.id === albumHeader && a.ownerId === ownerId)
@@ -2231,7 +2239,7 @@ async function startServer() {
         size: buffer.length,
         sha256: sha,
         diskName,
-        takenAt: now,
+        takenAt,
         createdAt: now,
         updatedAt: now,
         starred: false,

@@ -14,14 +14,12 @@ import {
   Image as ImageIcon,
   Layers,
   Lock,
-  Moon,
   Pin,
   Plus,
   QrCode,
   RefreshCw,
   Search,
   Star,
-  Sun,
   Trash2,
   Upload,
   UserPlus,
@@ -74,6 +72,7 @@ import { PairDeviceModal } from './components/PairDeviceModal';
 import { PhotoLightboxModal } from './components/PhotoLightboxModal';
 import { SharedView } from './components/SharedView';
 import { SyncSettingsPanel } from './components/SyncSettingsPanel';
+import { PhoneStatusBlock } from './components/PhoneStatusBlock';
 import { UploadSheet, type UploadTask } from './components/UploadSheet';
 
 type MainTab = 'photos' | 'collections' | 'sync';
@@ -655,7 +654,6 @@ export default function App() {
 
     return (
       <motion.div
-        layout
         key={file.id}
         initial={{ opacity: 0.6, scale: 0.98 }}
         animate={{ opacity: 1, scale: 1 }}
@@ -664,6 +662,10 @@ export default function App() {
           if (selectMode) toggleSelectId(file.id);
           else setLightboxFileId(file.id);
         }}
+        // content-visibility: браузер не рендерит карточки за пределами
+        // экрана — прокрутка большой галереи перестаёт «заикаться».
+        // Дизайн не меняется: размер ячейки задан aspect-square.
+        style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 160px' }}
         className={`group relative aspect-square rounded-xl overflow-hidden cursor-pointer bg-slate-200 dark:bg-slate-800 select-none ${
           isSelected ? 'ring-3 ring-blue-600 ring-offset-2 dark:ring-offset-slate-950 scale-[0.96]' : ''
         } transition-transform`}
@@ -673,6 +675,7 @@ export default function App() {
             src={`/api/files/${file.id}/content?t=${encodeURIComponent(file.updatedAt)}`}
             alt={file.name}
             loading="lazy"
+            decoding="async"
             referrerPolicy="no-referrer"
             className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
           />
@@ -877,17 +880,6 @@ export default function App() {
                     <UserPlus className="w-4 h-4" />
                     <span>Добавить аккаунт</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUserMenuOpen(false);
-                      toggleTheme();
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-                  >
-                    {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-                    <span>{darkMode ? 'Светлая тема' : 'Тёмная тема'}</span>
-                  </button>
                 </div>
               </div>
             )}
@@ -1081,6 +1073,8 @@ export default function App() {
 
           {/* Карточка текущей папки синхронизации пользователя */}
           <div className="rounded-2xl bg-slate-100/80 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3.5 space-y-2.5">
+            {/* Статус подключённых телефонов (видны в сети ≤ 5 минут) */}
+            <PhoneStatusBlock devices={snapshot?.discoveredDevices || []} />
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold flex items-center gap-1.5">
                 <FolderSync className="w-3.5 h-3.5 text-blue-600" />
@@ -1446,6 +1440,8 @@ export default function App() {
                 }}
                 onSyncNow={handleQuickSync}
                 onRunSyncTest={handleRunLiveSyncTest}
+                darkMode={darkMode}
+                onToggleTheme={toggleTheme}
               />
             )
           )}
