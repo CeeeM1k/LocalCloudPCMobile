@@ -13,8 +13,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,8 +29,6 @@ fun PhotoViewerScreen(
     photos: List<DevicePhoto>,
     initialIndex: Int,
     onBack: () -> Unit,
-    onShare: (DevicePhoto) -> Unit,
-    onFavorite: (DevicePhoto) -> Unit,
     onDelete: (DevicePhoto) -> Unit
 ) {
     val pagerState = rememberPagerState(initialPage = initialIndex.coerceIn(0, (photos.size - 1).coerceAtLeast(0))) {
@@ -130,14 +126,8 @@ fun PhotoViewerScreen(
                     .navigationBarsPadding()
                     .background(Color.Black.copy(alpha = 0.55f))
                     .padding(vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly
+                horizontalArrangement = Arrangement.Center
             ) {
-                IconButton(onClick = { onShare(current) }) {
-                    Icon(Icons.Rounded.Share, contentDescription = "Поделиться", tint = Color.White)
-                }
-                IconButton(onClick = { onFavorite(current) }) {
-                    Icon(Icons.Rounded.StarBorder, contentDescription = "В избранное", tint = Color.White)
-                }
                 IconButton(onClick = { onDelete(current) }) {
                     Icon(Icons.Rounded.DeleteOutline, contentDescription = "Удалить", tint = Color.White)
                 }

@@ -838,6 +838,151 @@ function requireSyncAuth(req: Request, res: Response, db: VaultDatabase): string
   return null;
 }
 
+// --- Stories: one grouping algorithm shared by the web UI and the Android app ---
+// Clients POST their own photo metadata (id, name, folder, takenAt, starred, albumIds)
+// and receive story collections back, so PC and phone group photos identically.
+interface StoryInputItem {
+  id: string;
+  name: string;
+  folder: string;
+  takenAt: string;
+  starred?: boolean;
+  albumIds?: string[];
+}
+
+interface StoryAlbumInput {
+  id: string;
+  name: string;
+}
+
+const STORY_THEMES: Array<{ title: string; keywords: string[] }> = [
+  { title: 'Море и пляж', keywords: ['море', 'морск', 'пляж', 'побереж', 'beach', 'ocean', 'серфинг', 'водолаз', 'купан'] },
+  { title: 'Дети', keywords: ['ребён', 'ребен', 'детск', 'дети', 'дитя', 'малыш', 'baby', 'child', 'kid'] },
+  { title: 'Семья', keywords: ['семь', 'family', 'родств'] },
+  {
+    title: 'Праздники',
+    keywords: ['празд', 'holiday', 'party', 'рождеств', 'christmas', 'birthday', 'свадьб', 'новый', 'halloween'],
+  },
+  {
+    title: 'Путешествия',
+    keywords: ['путешеств', 'поездк', 'отпуск', 'flight', 'самолёт', 'самолет', 'аэропорт', 'гор', 'mountain', 'camp', 'палатк', 'tour', 'trip', 'travel'],
+  },
+  {
+    title: 'Еда и кафе',
+    keywords: ['еда', 'food', 'кулина', 'торт', 'cake', 'ресторан', 'кафе', 'cafe', 'кофе', 'coffee', 'завтрак', 'обед', 'ужин', 'lunch', 'dinner', 'пицц', 'суши'],
+  },
+  {
+    title: 'Животные',
+    keywords: ['кот', 'пёс', 'пес', 'собак', 'собач', 'щенок', 'dog', 'puppy', 'kitten', 'животн', 'animal', 'хомяк', 'попугай', 'зайч'],
+  },
+  { title: 'Селфи', keywords: ['селфи', 'selfie'] },
+];
+
+function tokenizeForStories(text: string): string[] {
+  return text
+    .toLowerCase()
+    .split(/[^a-zа-яё0-9]+/i)
+    .filter((token) => token.length >= 3);
+}
+
+function folderFamilyTitle(folder: string): string {
+  const normalized = (folder || '').trim().toLowerCase();
+  if (!normalized) return 'Без папки';
+  const segments = normalized.split('/').filter(Boolean);
+  const has = (prefix: string) => segments.some((s) => s.startsWith(prefix));
+  if (has('whatsapp')) return 'WhatsApp';
+  if (has('instagram')) return 'Instagram';
+  if (has('telegram')) return 'Telegram';
+  if (has('viber')) return 'Viber';
+  if (has('screenshot') || has('screen')) return 'Скриншоты';
+  if (has('download')) return 'Загрузки';
+  if (segments.includes('dcim') || has('camera') || has('камера')) return 'Камера';
+  if (segments.includes('pictures') || segments.includes('images') || has('изображ')) return 'Изображения';
+  if (segments.includes('movies') || segments.includes('videos') || has('видео')) return 'Видео';
+  const last = segments[segments.length - 1] || normalized;
+  return last.charAt(0).toUpperCase() + last.slice(1);
+}
+
+function buildStories(items: StoryInputItem[], albums: StoryAlbumInput[]) {
+  const timeOf = (item: StoryInputItem): number => {
+    const parsed = Date.parse(item.takenAt);
+    return Number.isFinite(parsed) ? parsed : 0;
+  };
+  const sorted = [...items].sort((a, b) => timeOf(b) - timeOf(a));
+  const assigned = new Set<string>();
+  const stories: Array<{ id: string; title: string; itemIds: string[] }> = [];
+  const MAX_STORIES = 8;
+
+  const takeUnassigned = (predicate: (item: StoryInputItem) => boolean): StoryInputItem[] =>
+    sorted.filter((item) => !assigned.has(item.id) && predicate(item));
+  const commit = (id: string, title: string, members: StoryInputItem[]) => {
+    members.forEach((item) => assigned.add(item.id));
+    stories.push({ id, title, itemIds: members.map((item) => item.id) });
+  };
+
+  const starred = takeUnassigned((item) => Boolean(item.starred));
+  if (starred.length > 0) commit('story-starred', 'Избранное', starred);
+
+  for (const album of albums) {
+    if (stories.length >= MAX_STORIES) break;
+    const members = takeUnassigned((item) => (item.albumIds || []).includes(album.id));
+    if (members.length === 0) continue;
+    commit(`story-album-${album.id}`, album.name, members);
+  }
+
+  for (const theme of STORY_THEMES) {
+    if (stories.length >= MAX_STORIES) break;
+    const members = takeUnassigned((item) => {
+      const tokens = tokenizeForStories(`${item.name} ${item.folder}`);
+      return tokens.some((token) => theme.keywords.some((keyword) => token.startsWith(keyword)));
+    });
+    if (members.length < 3) continue;
+    commit(`story-theme-${theme.title}`, theme.title, members);
+  }
+
+  const familyGroups = new Map<string, StoryInputItem[]>();
+  for (const item of sorted) {
+    if (assigned.has(item.id)) continue;
+    const title = folderFamilyTitle(item.folder);
+    const group = familyGroups.get(title) || [];
+    group.push(item);
+    familyGroups.set(title, group);
+  }
+  const families = [...familyGroups.entries()].sort((a, b) => b[1].length - a[1].length);
+  for (const [title, members] of families) {
+    if (stories.length >= MAX_STORIES) break;
+    if (members.length < 6) continue;
+    // The default camera folder is only interesting when nothing else stands out.
+    if (title === 'Камера' && stories.length > 0) continue;
+    commit(`story-folder-${title}`, title, members);
+  }
+
+  const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const recentWeek = takeUnassigned((item) => timeOf(item) >= weekAgo);
+  if (stories.length < MAX_STORIES && recentWeek.length >= 3) {
+    commit('story-week', 'За эту неделю', recentWeek);
+  }
+
+  const monthStart = new Date();
+  monthStart.setDate(1);
+  monthStart.setHours(0, 0, 0, 0);
+  const leftovers = sorted.filter((item) => !assigned.has(item.id));
+  const thisMonth = leftovers.filter((item) => timeOf(item) >= monthStart.getTime());
+  if (stories.length < MAX_STORIES && thisMonth.length >= 3) {
+    commit('story-month', 'Этот месяц', thisMonth);
+  }
+
+  const remaining = sorted.filter((item) => !assigned.has(item.id));
+  if (stories.length < 2 && remaining.length > 0) {
+    commit('story-recent', 'Недавние снимки', remaining);
+  }
+
+  return stories.slice(0, MAX_STORIES).map((story) => ({
+    ...story,
+    subtitle: `${story.itemIds.length} фото`,
+  }));
+}
+
 // Requests that need no authentication at all. Everything else requires the PC
 // host (loopback), a browser session, or a signed device token from pairing.
 function isPublicApiPath(req: Request): boolean {
@@ -1735,6 +1880,71 @@ async function startServer() {
       lastSyncAt: now,
       syncLogs: db.syncLogs.filter((l) => l.ownerId === ownerId),
     });
+  });
+
+  // Story collections ("stories") for the gallery: the web UI and the Android app
+  // send their photo metadata and get the same grouping algorithm back.
+  app.post('/api/stories', express.json({ limit: '4mb' }), (req: Request, res: Response) => {
+    const db = readDb();
+    if (!requireSyncAuth(req, res, db)) return;
+    const rawItems = Array.isArray(req.body?.items) ? (req.body.items as unknown[]) : [];
+    const items: StoryInputItem[] = [];
+    for (const raw of rawItems.slice(0, 8000)) {
+      const record = (raw || {}) as Record<string, unknown>;
+      const id = typeof record.id === 'string' ? record.id.slice(0, 64) : '';
+      if (!id) continue;
+      items.push({
+        id,
+        name: typeof record.name === 'string' ? record.name.slice(0, 255) : '',
+        folder: typeof record.folder === 'string' ? record.folder.slice(0, 255) : '',
+        takenAt: typeof record.takenAt === 'string' ? record.takenAt.slice(0, 40) : '',
+        starred: record.starred === true,
+        albumIds: Array.isArray(record.albumIds)
+          ? (record.albumIds as unknown[]).filter((a): a is string => typeof a === 'string').slice(0, 32)
+          : [],
+      });
+    }
+    const rawAlbums = Array.isArray(req.body?.albums) ? (req.body.albums as unknown[]) : [];
+    const albums: StoryAlbumInput[] = [];
+    for (const raw of rawAlbums.slice(0, 100)) {
+      const record = (raw || {}) as Record<string, unknown>;
+      const id = typeof record.id === 'string' ? record.id.slice(0, 64) : '';
+      const name = typeof record.name === 'string' ? record.name.slice(0, 120) : '';
+      if (!id || !name) continue;
+      albums.push({ id, name });
+    }
+    res.json({ stories: buildStories(items, albums) });
+  });
+
+  // A paired phone that deleted local photos asks the server to move the synced
+  // copies (matched by SHA-256) into the PC trash, where they stay recoverable.
+  app.post('/api/sync/delete', express.json({ limit: '64kb' }), (req: Request, res: Response) => {
+    const db = readDb();
+    const ownerId = requireSyncAuth(req, res, db);
+    if (!ownerId) return;
+    const rawHashes = Array.isArray(req.body?.hashes) ? (req.body.hashes as unknown[]) : [];
+    const hashes = new Set(
+      rawHashes
+        .filter((h): h is string => typeof h === 'string' && /^[0-9a-f]{64}$/.test(h))
+        .slice(0, 500),
+    );
+    if (hashes.size === 0) {
+      res.json({ trashed: 0 });
+      return;
+    }
+    const now = new Date().toISOString();
+    let trashed = 0;
+    for (const file of db.files) {
+      if (file.ownerId === ownerId && !file.trashed && hashes.has(file.sha256)) {
+        file.trashed = true;
+        file.shareToken = null;
+        file.sharePinHash = null;
+        file.updatedAt = now;
+        trashed += 1;
+      }
+    }
+    if (trashed > 0) writeDb(db);
+    res.json({ trashed });
   });
 
   // --- Albums CRUD ---

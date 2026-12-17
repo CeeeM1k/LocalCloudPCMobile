@@ -39,6 +39,7 @@ import {
   createUser,
   deleteFile,
   emptyTrash,
+  fetchStories,
   fetchVaultSnapshot,
   pingPairingDevice,
   restoreFile,
@@ -54,6 +55,7 @@ import {
   uploadFileWithProgress,
   verifyLockedFolderPin,
 } from './lib/api';
+import type { StoryGroup } from './lib/api';
 import {
   formatBytes,
   formatDateGroupHeader,
@@ -520,40 +522,53 @@ export default function App() {
     return groups;
   }, [timelineFiles]);
 
-  const memories = useMemo<MemoryCollection[]>(() => {
+  // Сторис собирает сервер (POST /api/stories) единым алгоритмом для ПК и Android.
+  const [storyGroups, setStoryGroups] = useState<StoryGroup[]>([]);
+  useEffect(() => {
     const imageFiles = files.filter((f) => !f.trashed && !f.locked && isImageMime(f.mimeType));
-    if (imageFiles.length === 0) return [];
-    const list: MemoryCollection[] = [];
-    const starred = imageFiles.filter((f) => f.starred);
-    if (starred.length > 0) {
-      list.push({
-        id: 'mem-highlights',
-        title: `Избранное · ${currentUser.name}`,
-        subtitle: pluralizeItems(starred.length),
-        files: starred.slice(0, 6),
-      });
+    if (imageFiles.length === 0) {
+      setStoryGroups([]);
+      return;
     }
-    for (const album of albums) {
-      const items = imageFiles.filter((f) => f.albumIds.includes(album.id));
-      if (items.length > 0) {
-        list.push({
-          id: `mem-${album.id}`,
-          title: album.name,
-          subtitle: pluralizeItems(items.length),
-          files: items,
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      fetchStories({
+        albums: albums.map((a) => ({ id: a.id, name: a.name })),
+        items: imageFiles.slice(0, 2000).map((f) => ({
+          id: f.id,
+          name: f.name,
+          folder: f.deviceFolder,
+          takenAt: f.takenAt,
+          starred: f.starred,
+          albumIds: f.albumIds,
+        })),
+      })
+        .then((data) => {
+          if (!cancelled) setStoryGroups(data.stories || []);
+        })
+        .catch(() => {
+          if (!cancelled) setStoryGroups([]);
         });
-      }
-    }
-    if (list.length < 2 && imageFiles.length > 0) {
-      list.push({
-        id: 'mem-recent',
-        title: 'Недавние снимки',
-        subtitle: pluralizeItems(imageFiles.length),
-        files: imageFiles.slice(0, 6),
-      });
-    }
-    return list;
-  }, [files, albums, currentUser.name]);
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [files, albums]);
+
+  const memories = useMemo<MemoryCollection[]>(() => {
+    const byId = new Map(files.map((f) => [f.id, f]));
+    return storyGroups
+      .map((story) => ({
+        id: story.id,
+        title: story.title,
+        subtitle: story.subtitle,
+        files: story.itemIds
+          .map((id) => byId.get(id))
+          .filter((f): f is VaultFile => Boolean(f)),
+      }))
+      .filter((story) => story.files.length > 0);
+  }, [storyGroups, files]);
 
   const subViewFiles = useMemo(() => {
     if (!subView) return [];

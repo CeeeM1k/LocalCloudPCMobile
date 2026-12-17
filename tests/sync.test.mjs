@@ -512,6 +512,129 @@ test('LocalCloud Multi-User Sync, Folder Switching & Network Discovery', async (
     assert.equal(clearPass.status, 200);
   });
 
+  await t.test('11. Stories endpoint groups photos with one shared algorithm', async () => {
+    // Host requests are trusted; the same payload is what web UI and Android send.
+    const now = Date.now();
+    const iso = (offsetDays) => new Date(now - offsetDays * 86400000).toISOString();
+    const items = [
+      { id: 's1', name: 'starred-a.jpg', folder: 'DCIM/Camera', takenAt: iso(1), starred: true },
+      { id: 's2', name: 'starred-b.jpg', folder: 'DCIM/Camera', takenAt: iso(2), starred: true },
+      { id: 'b1', name: 'beach-sunset.jpg', folder: 'DCIM/Camera', takenAt: iso(3) },
+      { id: 'b2', name: 'beach-waves.jpg', folder: 'DCIM/Camera', takenAt: iso(4) },
+      { id: 'b3', name: 'море-ночь.jpg', folder: 'DCIM/Camera', takenAt: iso(5) },
+      { id: 'r1', name: 'random-1.jpg', folder: 'DCIM/Camera', takenAt: iso(6) },
+      { id: 'r2', name: 'random-2.jpg', folder: 'DCIM/Camera', takenAt: iso(7) },
+      { id: 'r3', name: 'random-3.jpg', folder: 'DCIM/Camera', takenAt: iso(8) },
+    ];
+    const res = await fetch(`${BASE_URL}/api/stories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ albums: [{ id: 'alb-x', name: 'Отпуск' }], items }),
+    });
+    assert.equal(res.status, 200);
+    const { stories } = await res.json();
+    assert.ok(Array.isArray(stories));
+    assert.ok(stories.length > 0, 'stories must be returned');
+
+    const starredStory = stories.find((s) => s.title === 'Избранное');
+    assert.ok(starredStory, 'starred items form a story');
+    assert.deepEqual(starredStory.itemIds.sort(), ['s1', 's2']);
+
+    const beachStory = stories.find((s) => s.title === 'Море и пляж');
+    assert.ok(beachStory, 'theme keywords form a story');
+    assert.deepEqual(beachStory.itemIds.sort(), ['b1', 'b2', 'b3']);
+
+    // Each file belongs to at most one story.
+    const seen = new Set();
+    for (const story of stories) {
+      for (const id of story.itemIds) {
+        assert.equal(seen.has(id), false, `file ${id} appears in multiple stories`);
+        seen.add(id);
+      }
+      assert.ok(typeof story.subtitle === 'string' && story.subtitle.length > 0);
+    }
+
+    if (REMOTE_MODE) {
+      const anon = await remote('/api/stories', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items }),
+      });
+      assert.equal(anon.status, 401, 'LAN clients need a device token or session');
+    }
+  });
+
+  await t.test('12. Phone-initiated delete moves synced PC copies to trash', async () => {
+    if (!REMOTE_MODE) {
+      t.skip('requires LOCALCLOUD_TEST_REMOTE_HEADER=1 to simulate a paired phone');
+      return;
+    }
+
+    // Host uploads a probe file for user 2; we need its SHA-256.
+    const bytes = Buffer.from(`sync-delete-probe-${Date.now()}-${Math.random()}`, 'utf8');
+    const expectedSha = crypto.createHash('sha256').update(bytes).digest('hex');
+    const upRes = await fetch(`${BASE_URL}/api/files/upload`, {
+      method: 'POST',
+      headers: {
+        'X-User-Id': user2Id,
+        'X-File-Name': encodeURIComponent('sync-delete-probe.jpg'),
+        'X-Mime-Type': 'image/jpeg',
+        'X-Device-Folder': 'DCIM/Camera',
+      },
+      body: bytes,
+    });
+    assert.equal(upRes.status, 201);
+    const probeFile = (await upRes.json()).file;
+
+    // Pair a fresh device token for user 2.
+    const settingsRes = await fetch(`${BASE_URL}/api/sync/settings`);
+    const pairingCode = (await settingsRes.json()).syncSettings.pairingCode;
+    const pairRes = await remote('/api/pair/ping', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: pairingCode, userId: user2Id, deviceName: 'Delete-Test-Phone' }),
+    });
+    assert.equal(pairRes.status, 200);
+    const deviceToken = (await pairRes.json()).deviceToken;
+
+    // A spoofed X-User-Id without a token cannot trash anything.
+    const spoofed = await remote('/api/sync/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-User-Id': user2Id },
+      body: JSON.stringify({ hashes: [expectedSha] }),
+    });
+    assert.equal(spoofed.status, 401);
+
+    // With the device token the synced copy moves to the PC trash (recoverable).
+    const delRes = await remote('/api/sync/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Device-Token': deviceToken },
+      body: JSON.stringify({ hashes: [expectedSha, 'f'.repeat(64)] }),
+    });
+    assert.equal(delRes.status, 200);
+    assert.equal((await delRes.json()).trashed, 1, 'only the matching synced file is trashed');
+
+    const vault = await (await fetch(`${BASE_URL}/api/vault?userId=${user2Id}`)).json();
+    const trashedFile = vault.files.find((f) => f.id === probeFile.id);
+    assert.ok(trashedFile, 'probe file still listed for the host');
+    assert.equal(trashedFile.trashed, true, 'file must be in the trash, not gone');
+
+    // Repeating the request is a no-op (already trashed).
+    const again = await remote('/api/sync/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Device-Token': deviceToken },
+      body: JSON.stringify({ hashes: [expectedSha] }),
+    });
+    assert.equal((await again.json()).trashed, 0);
+
+    // Host cleans up permanently.
+    const cleanup = await fetch(`${BASE_URL}/api/files/${probeFile.id}?permanent=true`, {
+      method: 'DELETE',
+      headers: { 'X-User-Id': user2Id },
+    });
+    assert.equal(cleanup.status, 200);
+  });
+
   await t.test('10. Cleanup test probe file & restore default user state', async () => {
     if (uploadedFileId) {
       const delRes = await fetch(`${BASE_URL}/api/files/${uploadedFileId}?permanent=true`, {

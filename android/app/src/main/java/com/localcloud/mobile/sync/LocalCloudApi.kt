@@ -25,6 +25,20 @@ data class SyncManifest(
     val missingFileNames: List<String>
 )
 
+data class StoryItemInput(
+    val id: String,
+    val name: String,
+    val folder: String,
+    val takenAt: String
+)
+
+data class StoryGroup(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val itemIds: List<String>
+)
+
 class LocalCloudApi {
     private val client = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
@@ -143,4 +157,73 @@ class LocalCloudApi {
 
         client.newCall(req).execute().use { it.isSuccessful }
     }
+
+    /**
+     * Сторис («воспоминания»): сервер группирует фото единым алгоритмом —
+     * тот же, что используется веб-версией на ПК. Возвращает коллекции с id фото.
+     */
+    suspend fun fetchStories(
+        baseUrl: String,
+        deviceToken: String,
+        items: List<StoryItemInput>
+    ): List<StoryGroup> = withContext(Dispatchers.IO) {
+        val clean = baseUrl.trimEnd('/')
+        val itemsArray = JSONArray()
+        for (item in items) {
+            itemsArray.put(
+                JSONObject()
+                    .put("id", item.id)
+                    .put("name", item.name)
+                    .put("folder", item.folder)
+                    .put("takenAt", item.takenAt)
+            )
+        }
+        val body = JSONObject().put("items", itemsArray)
+            .toString().toRequestBody("application/json".toMediaType())
+        val req = Request.Builder().url("$clean/api/stories").apply {
+            if (deviceToken.isNotBlank()) header("X-Device-Token", deviceToken)
+        }.post(body).build()
+        client.newCall(req).execute().use { res ->
+            check(res.isSuccessful) { "Stories HTTP ${res.code}" }
+            val obj = JSONObject(res.body?.string().orEmpty())
+            val storiesArray = obj.optJSONArray("stories") ?: return@use emptyList()
+            buildList {
+                for (i in 0 until storiesArray.length()) {
+                    val story = storiesArray.getJSONObject(i)
+                    val idsArray = story.optJSONArray("itemIds")
+                    val ids = buildList {
+                        if (idsArray != null) {
+                            for (j in 0 until idsArray.length()) add(idsArray.getString(j))
+                        }
+                    }
+                    add(
+                        StoryGroup(
+                            id = story.optString("id"),
+                            title = story.optString("title"),
+                            subtitle = story.optString("subtitle"),
+                            itemIds = ids
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Фото удалены с телефона: просим сервер переместить синхронизированные копии
+     * (по SHA-256) в корзину на ПК, откуда их можно восстановить.
+     */
+    suspend fun deleteOnPc(baseUrl: String, deviceToken: String, hashes: List<String>): Int =
+        withContext(Dispatchers.IO) {
+            val hashesArray = JSONArray().apply { hashes.forEach { put(it) } }
+            val body = JSONObject().put("hashes", hashesArray)
+                .toString().toRequestBody("application/json".toMediaType())
+            val req = Request.Builder().url("${baseUrl.trimEnd('/')}/api/sync/delete").apply {
+                if (deviceToken.isNotBlank()) header("X-Device-Token", deviceToken)
+            }.post(body).build()
+            client.newCall(req).execute().use { res ->
+                check(res.isSuccessful) { "Delete HTTP ${res.code}" }
+                JSONObject(res.body?.string().orEmpty()).optInt("trashed", 0)
+            }
+        }
 }

@@ -15,7 +15,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -39,7 +38,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -50,7 +48,8 @@ data class DevicePhoto(
     val uri: Uri,
     val displayName: String,
     val dateGroup: String,
-    val folder: String
+    val folder: String,
+    val takenAtMs: Long = 0L
 )
 
 data class MemoryHighlight(
@@ -68,43 +67,20 @@ fun PhotosTimelineScreen(
     selectedIds: Set<Long>,
     syncInProgress: Boolean,
     syncedPhotoIds: Set<Long>,
+    columns: Int,
     onToggleSelect: (Long) -> Unit,
     onOpenPhoto: (DevicePhoto) -> Unit,
     onOpenMemory: (MemoryHighlight) -> Unit
 ) {
-    var columns by remember { mutableIntStateOf(3) }
     val grouped = remember(photos) { photos.groupBy { it.dateGroup } }
 
     LazyVerticalGrid(
-        columns = GridCells.Fixed(columns),
-        modifier = Modifier
-            .fillMaxSize()
-            .pointerInput(Unit) {
-                detectTransformGestures { _, _, zoom, _ ->
-                    if (zoom > 1.18f && columns > 2) columns -= 1
-                    if (zoom < 0.85f && columns < 5) columns += 1
-                }
-            },
+        columns = GridCells.Fixed(columns.coerceIn(2, 6)),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 96.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        item(span = { GridItemSpan(columns) }) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Сетка", style = MaterialTheme.typography.labelMedium)
-                Slider(
-                    value = columns.toFloat(),
-                    onValueChange = { columns = it.toInt().coerceIn(2, 6) },
-                    valueRange = 2f..6f,
-                    steps = 3,
-                    modifier = Modifier.weight(1f).padding(horizontal = 10.dp)
-                )
-                Text("$columns", style = MaterialTheme.typography.labelMedium)
-            }
-        }
         if (memories.isNotEmpty()) {
             item(span = { GridItemSpan(columns) }) {
                 LazyRow(

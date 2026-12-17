@@ -12,6 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -28,13 +29,18 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.ViewComfy
+import androidx.compose.material.icons.rounded.ViewCompact
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,6 +54,7 @@ import com.localcloud.mobile.data.SyncSettingsStore
 import com.localcloud.mobile.data.SyncFolderRule
 import com.localcloud.mobile.sync.LocalCloudApi
 import com.localcloud.mobile.sync.PcDiscoveryManager
+import com.localcloud.mobile.sync.StoryItemInput
 import com.localcloud.mobile.sync.WifiSyncWorker
 import com.localcloud.mobile.ui.*
 import kotlinx.coroutines.launch
@@ -82,6 +89,65 @@ fun LocalCloudApp() {
     var pcConnected by remember { mutableStateOf(false) }
     var pcMissingFiles by remember { mutableIntStateOf(Int.MAX_VALUE) }
     var physicalPcHashes by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var gridColumns by rememberSaveable { mutableIntStateOf(3) }
+    var storyGroups by remember { mutableStateOf<List<com.localcloud.mobile.sync.StoryGroup>>(emptyList()) }
+    var pendingDelete by remember { mutableStateOf<List<DevicePhoto>?>(null) }
+    var deleteAwaitingSystem by remember { mutableStateOf<List<DevicePhoto>?>(null) }
+    val scope = rememberCoroutineScope()
+    val isoTimeFormat = remember {
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+    }
+    val finalizeDelete: (List<DevicePhoto>) -> Unit = { targets ->
+        val ids = targets.map { it.id }.toSet()
+        photos = photos.filterNot { it.id in ids }
+        selectedIds = selectedIds - ids
+        val hashes = targets.mapNotNull { config.syncedPhotoHashes[it.id] }
+            .filter { it in physicalPcHashes }
+            .distinct()
+        if (hashes.isNotEmpty() && config.pcHostUrl.isNotBlank() && config.deviceToken.isNotBlank()) {
+            scope.launch {
+                val trashed = runCatching { api.deleteOnPc(config.pcHostUrl, config.deviceToken, hashes) }.getOrDefault(0)
+                if (trashed > 0) {
+                    Toast.makeText(context, "Копии перенесены в корзину на ПК", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+    val deleteLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val targets = deleteAwaitingSystem.orEmpty()
+        deleteAwaitingSystem = null
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            finalizeDelete(targets)
+        } else if (targets.isNotEmpty()) {
+            Toast.makeText(context, "Удаление отменено", Toast.LENGTH_SHORT).show()
+        }
+    }
+    fun confirmDelete() {
+        val targets = pendingDelete ?: return
+        pendingDelete = null
+        if (targets.isEmpty()) return
+        if (Build.VERSION.SDK_INT >= 30) {
+            runCatching {
+                deleteAwaitingSystem = targets
+                deleteLauncher.launch(
+                    MediaStore.createDeleteRequest(context.contentResolver, targets.map { it.uri })
+                )
+            }.onFailure {
+                deleteAwaitingSystem = null
+                finalizeDelete(targets)
+            }
+        } else {
+            val anyDeleted = targets.any { photo ->
+                runCatching { context.contentResolver.delete(photo.uri, null, null) }.getOrDefault(0) > 0
+            }
+            if (anyDeleted) finalizeDelete(targets)
+            else Toast.makeText(context, "Не удалось удалить фото", Toast.LENGTH_SHORT).show()
+        }
+    }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { photos = queryDevicePhotos(context) }
@@ -109,7 +175,11 @@ fun LocalCloudApp() {
         WifiSyncWorker.schedulePeriodic(context, config.wifiOnly, config.chargingOnly)
         val perms = if (Build.VERSION.SDK_INT >= 33) {
             arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
-        } else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        } else if (Build.VERSION.SDK_INT >= 30) {
+            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        } else {
+            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
         permissionLauncher.launch(perms)
     }
     DisposableEffect(Unit) { onDispose { discoveryManager.stopDiscovery() } }
@@ -134,13 +204,38 @@ fun LocalCloudApp() {
             physicalPcHashes = emptySet()
         }
     }
+    // Сторис строит сервер тем же алгоритмом, что и веб-версия на ПК.
+    LaunchedEffect(photos, pcConnected, config.pcHostUrl, config.deviceToken) {
+        if (!pcConnected || photos.isEmpty()) {
+            storyGroups = emptyList()
+            return@LaunchedEffect
+        }
+        runCatching {
+            api.fetchStories(
+                config.pcHostUrl,
+                config.deviceToken,
+                photos.take(2000).map { photo ->
+                    StoryItemInput(
+                        id = photo.id.toString(),
+                        name = photo.displayName,
+                        folder = photo.folder,
+                        takenAt = if (photo.takenAtMs > 0) isoTimeFormat.format(Date(photo.takenAtMs)) else ""
+                    )
+                }
+            )
+        }.onSuccess { storyGroups = it }.onFailure { storyGroups = emptyList() }
+    }
     MaterialTheme(colorScheme = if (config.darkTheme) darkColorScheme() else lightColorScheme()) {
     androidx.activity.compose.BackHandler(enabled = viewingIndex != null) { viewingIndex = null }
 
     if (viewingIndex != null) {
         PhotoViewerScreen(
             photos = photos, initialIndex = viewingIndex ?: 0,
-            onBack = { viewingIndex = null }, onShare = {}, onFavorite = {}, onDelete = {}
+            onBack = { viewingIndex = null },
+            onDelete = { photo ->
+                viewingIndex = null
+                pendingDelete = listOf(photo)
+            }
         )
     } else {
     val selectedPhotos = photos.filter { photo ->
@@ -158,9 +253,22 @@ fun LocalCloudApp() {
     val verifiedPhotoIds = config.syncedPhotoHashes
         .filterValues { it in physicalPcHashes }
         .keys
+    val memories = remember(photos, storyGroups) {
+        val byId = photos.associateBy { it.id.toString() }
+        storyGroups.mapNotNull { story ->
+            val first = story.itemIds.firstNotNullOfOrNull { byId[it] } ?: return@mapNotNull null
+            MemoryHighlight(
+                id = story.id,
+                title = story.title,
+                subtitle = story.subtitle,
+                coverUri = first.uri
+            )
+        }
+    }
 
     Scaffold(
         topBar = {
+            Column {
             TopAppBar(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -173,6 +281,14 @@ fun LocalCloudApp() {
                     }
                 },
                 actions = {
+                    if (currentTab == 0) {
+                        IconButton(onClick = { gridColumns = if (gridColumns >= 4) 2 else gridColumns + 1 }) {
+                            Icon(
+                                imageVector = if (gridColumns >= 4) Icons.Rounded.ViewCompact else Icons.Rounded.ViewComfy,
+                                contentDescription = "Колонок в сетке: $gridColumns"
+                            )
+                        }
+                    }
                     IconButton(onClick = { currentTab = 2 }) {
                         Icon(
                             when {
@@ -194,19 +310,18 @@ fun LocalCloudApp() {
                     }
                 }
             )
-        },
-        bottomBar = {
-            NavigationBar {
-                val labels = listOf("Фото", "Коллекции", "ПК")
+            TabRow(selectedTabIndex = currentTab) {
+                val labels = listOf("Фото", "Папки", "ПК")
                 val icons = listOf(Icons.Rounded.PhotoLibrary, Icons.Rounded.Collections, Icons.Rounded.Sync)
                 labels.forEachIndexed { index, label ->
-                    NavigationBarItem(
+                    Tab(
                         selected = currentTab == index,
                         onClick = { currentTab = index },
                         icon = { Icon(icons[index], contentDescription = null) },
-                        label = { Text(label) }
+                        text = { Text(label) }
                     )
                 }
+            }
             }
         }
     ) { padding ->
@@ -228,10 +343,11 @@ fun LocalCloudApp() {
                 when (tab) {
                     0 -> PhotosTimelineScreen(
                         photos = photos,
-                        memories = photos.take(3).mapIndexed { i, p -> MemoryHighlight("mem-$i", p.dateGroup, p.folder, p.uri) },
+                        memories = memories,
                         selectedIds = selectedIds,
                         syncInProgress = config.syncInProgress,
                         syncedPhotoIds = verifiedPhotoIds,
+                        columns = gridColumns,
                         onToggleSelect = { id -> selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id },
                         onOpenPhoto = { photo -> viewingIndex = photos.indexOfFirst { it.id == photo.id }.coerceAtLeast(0) },
                         onOpenMemory = { memory -> viewingIndex = photos.indexOfFirst { it.uri == memory.coverUri }.coerceAtLeast(0) }
@@ -258,8 +374,71 @@ fun LocalCloudApp() {
                     )
                 }
             }
+            AnimatedVisibility(
+                visible = selectedIds.isNotEmpty(),
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.BottomCenter)
+            ) {
+                val selectedPhotosForDelete = photos.filter { it.id in selectedIds }
+                Surface(
+                    modifier = Modifier
+                        .padding(16.dp)
+                        .navigationBarsPadding(),
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    tonalElevation = 3.dp,
+                    shadowElevation = 6.dp
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            "Выбрано: ${selectedIds.size}",
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        )
+                        FilledTonalIconButton(onClick = { pendingDelete = selectedPhotosForDelete }) {
+                            Icon(
+                                Icons.Rounded.DeleteOutline,
+                                contentDescription = "Удалить",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        IconButton(onClick = { selectedIds = emptySet() }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Отменить выделение")
+                        }
+                    }
+                }
+            }
             }
         }
+    }
+    val pendingDeleteTargets = pendingDelete
+    if (pendingDeleteTargets != null) {
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Удалить фото?") },
+            text = {
+                Text(
+                    if (pendingDeleteTargets.size == 1) {
+                        "Фото будет удалено с телефона. Его синхронизированная копия переедет в корзину на ПК — оттуда её можно восстановить."
+                    } else {
+                        "Фото (${pendingDeleteTargets.size} шт.) будут удалены с телефона. Синхронизированные копии переедут в корзину на ПК — их можно восстановить."
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { confirmDelete() }) {
+                    Text("Удалить", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text("Отмена") }
+            }
+        )
     }
     }
     }
@@ -351,7 +530,8 @@ private fun queryDevicePhotos(context: android.content.Context): List<DevicePhot
                     uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id),
                     displayName = cursor.getString(nameCol) ?: "Фото",
                     dateGroup = if (taken > 0) formatter.format(Date(taken)) else "Недавние",
-                    folder = cursor.getString(pathCol)?.trimEnd('/')?.ifBlank { "DCIM/Camera" } ?: "DCIM/Camera"
+                    folder = cursor.getString(pathCol)?.trimEnd('/')?.ifBlank { "DCIM/Camera" } ?: "DCIM/Camera",
+                    takenAtMs = taken
                 )
             )
         }

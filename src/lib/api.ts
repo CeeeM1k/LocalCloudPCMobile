@@ -388,6 +388,38 @@ export async function verifyLockedFolderPin(pin: string): Promise<boolean> {
   return res.ok;
 }
 
+export interface StoryGroup {
+  id: string;
+  title: string;
+  subtitle: string;
+  itemIds: string[];
+}
+
+export interface StoryItemInput {
+  id: string;
+  name: string;
+  folder: string;
+  takenAt: string;
+  starred?: boolean;
+  albumIds?: string[];
+}
+
+/** Сторис («воспоминания»): сервер возвращает единую для ПК и Android группировку. */
+export async function fetchStories(payload: {
+  albums?: Array<{ id: string; name: string }>;
+  items: StoryItemInput[];
+}): Promise<{ stories: StoryGroup[] }> {
+  const res = await fetch('/api/stories', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new Error('Не удалось собрать истории.');
+  }
+  return (await res.json()) as { stories: StoryGroup[] };
+}
+
 export async function fetchSharedInfo(token: string): Promise<SharedFilePublicInfo> {
   const res = await fetch(`/api/share/${encodeURIComponent(token)}`);
   if (!res.ok) {
