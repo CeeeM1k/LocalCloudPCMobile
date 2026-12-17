@@ -228,7 +228,7 @@ fun LocalCloudApp() {
             )
         }.onSuccess { storyGroups = it }.onFailure { storyGroups = emptyList() }
     }
-    MaterialTheme(colorScheme = if (config.darkTheme) darkColorScheme() else lightColorScheme()) {
+    MaterialTheme(colorScheme = if (config.darkTheme) googleDarkColors else googleLightColors) {
     androidx.activity.compose.BackHandler(enabled = viewingIndex != null) { viewingIndex = null }
 
     if (viewingIndex != null) {
