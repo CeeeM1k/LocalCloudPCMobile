@@ -209,9 +209,10 @@ fun LocalCloudApp() {
             // 401 — токен устройства больше не действителен (например, код
             // сопряжения на ПК был перевыпущен). Тихо перепрягаемся по
             // сохранённому коду и повторяем запрос один раз.
-            val freshToken = runCatching {
-                api.pair(config.pcHostUrl, config.pairingCode, config.pairedUserId.ifBlank { null })
-            }.getOrNull()
+            // api.pair уже возвращает Result<String> — повторно оборачивать не нужно.
+            val freshToken = api
+                .pair(config.pcHostUrl, config.pairingCode, config.pairedUserId.ifBlank { null })
+                .getOrNull()
             if (!freshToken.isNullOrBlank()) {
                 settingsStore.update { it.copy(deviceToken = freshToken) }
                 manifest = runCatching { api.fetchSyncManifest(config.pcHostUrl, freshToken) }.getOrNull()
